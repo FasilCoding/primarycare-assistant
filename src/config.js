@@ -1,0 +1,110 @@
+// Central configuration. Secrets come from the environment (a managed secret
+// store in production, §15.6); nothing secret is committed to the repository.
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+
+if (fs.existsSync('.env') && typeof process.loadEnvFile === 'function') {
+  process.loadEnvFile('.env');
+}
+
+const env = process.env;
+const isProd = env.NODE_ENV === 'production';
+const isTest = env.NODE_ENV === 'test';
+
+// Development only: generated secrets persist in ./data/dev-secrets.json (gitignored)
+// so encrypted fields survive restarts. Tests use per-process random values.
+let devSecrets = null;
+function devSecret(name, bytes) {
+  if (isTest) return crypto.randomBytes(bytes).toString('base64');
+  if (!devSecrets) {
+    const file = './data/dev-secrets.json';
+    try { devSecrets = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { devSecrets = {}; }
+    devSecrets.__file = file;
+  }
+  if (!devSecrets[name]) {
+    devSecrets[name] = crypto.randomBytes(bytes).toString('base64');
+    fs.mkdirSync('./data', { recursive: true });
+    const { __file, ...rest } = devSecrets;
+    fs.writeFileSync(__file, JSON.stringify(rest, null, 2), { mode: 0o600 });
+  }
+  return devSecrets[name];
+}
+
+function secret(name, bytes = 32) {
+  if (env[name]) return env[name];
+  if (isProd) throw new Error(`${name} must be set in production`);
+  return devSecret(name, bytes);
+}
+
+function int(name, def) {
+  const v = Number.parseInt(env[name] ?? '', 10);
+  return Number.isFinite(v) ? v : def;
+}
+
+export const config = {
+  env: env.NODE_ENV || 'development',
+  isProd,
+  isTest,
+  port: int('PORT', 3000),
+  // Public base URL used to build SMS links. No shorteners (§6.5).
+  baseUrl: (env.BASE_URL || `http://localhost:${int('PORT', 3000)}`).replace(/\/$/, ''),
+
+  // Database: DATABASE_URL -> PostgreSQL; otherwise embedded PGlite (PostgreSQL in WASM).
+  databaseUrl: env.DATABASE_URL || null,
+  pgliteDir: env.PGLITE_DIR || (isTest ? 'memory://' : './data/pglite'),
+
+  // Crypto material (§6.1, §18.1).
+  tokenPepper: secret('TOKEN_PEPPER'),
+  // 32-byte key, base64. Used for AES-256-GCM field-level encryption of phone/DOB/AI logs.
+  fieldKey: Buffer.from(secret('FIELD_ENCRYPTION_KEY', 32), 'base64'),
+  bootstrapToken: env.PLATFORM_BOOTSTRAP_TOKEN || null,
+
+  // AI provider (§8.10). "anthropic" requires credentials; "mock" is deterministic/offline.
+  ai: {
+    provider: env.AI_PROVIDER || (env.ANTHROPIC_API_KEY ? 'anthropic' : 'mock'),
+    model: env.AI_MODEL || 'claude-opus-5-5',
+    effort: env.AI_EFFORT || 'low',
+    timeoutMs: int('AI_TIMEOUT_MS', 20000),
+    promptVersion: '2026-11-27.1',
+    summaryPromptVersion: '2026-11-27.1-summary',
+  },
+
+  // SMS provider (§6.5). "console" logs to the dev outbox; "twilio" uses the REST API.
+  sms: {
+    provider: env.SMS_PROVIDER || 'console',
+    twilioAccountSid: env.TWILIO_ACCOUNT_SID || null,
+    twilioAuthToken: env.TWILIO_AUTH_TOKEN || null,
+    twilioFrom: env.TWILIO_FROM || null,
+    templateVersion: 'sms-invite-v1',
+    consentVersion: 'sms-consent-v1',
+    supportText: env.SMS_HELP_TEXT || 'Intake support: please ask the front desk of your medical office. Reply STOP to opt out.',
+    costPerSegmentCents: Number(env.SMS_COST_PER_SEGMENT_CENTS || 0.79),
+  },
+
+  session: {
+    staffIdleMinutes: 15,
+    staffAbsoluteHours: 12,
+    maxQuestions: 10,
+    minFollowUps: 2,
+    maxResends: 3,
+    resendMinSeconds: 60,
+    verifyMaxAttempts: 5,
+    verifyWindowMinutes: 15,
+  },
+
+  alerts: {
+    firstEscalationSeconds: int('ALERT_ESCALATION_SECONDS', 120),
+    repeatEscalationSeconds: int('ALERT_REPEAT_SECONDS', 300),
+  },
+
+  jobs: {
+    enabled: env.JOBS_ENABLED !== 'false' && !isTest,
+    sweepSeconds: int('JOB_SWEEP_SECONDS', 15),
+  },
+
+  consentVersions: {
+    ai_disclosure: 'ai-disclosure-v1',
+    emergency_disclaimer: 'emergency-disclaimer-v1',
+    npp_reference: 'npp-reference-v1',
+  },
+};

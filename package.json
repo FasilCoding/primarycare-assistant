@@ -1,0 +1,28 @@
+{
+  "name": "primarycare-assistant",
+  "version": "0.1.0",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test --test-concurrency=1 \"test/**/*.test.js\"",
+    "seed:demo": "node scripts/seed-demo.js",
+    "totp": "node scripts/totp.js",
+    "eval": "node scripts/eval.js"
+  },
+  "description": "AI-assisted primary care patient intake (SRS v2.1 MVP)",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "@electric-sql/pglite": "^0.6.1",
+    "ajv": "^8.20.0",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.3.0",
+    "pg": "^8.23.1",
+    "qrcode": "^1.5.4"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}
