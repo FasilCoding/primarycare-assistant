@@ -2,13 +2,15 @@
 // redacted clinical context — never direct identifiers (§14.1).
 //
 //  - AnthropicProvider: Claude via the official SDK with structured JSON output.
+//  - OpenAIProvider / GeminiProvider: see providers-http.js.
 //  - MockProvider: deterministic, offline. For development, demos with synthetic
 //    data, tests and as a documented outage stand-in. NOT clinically validated.
 import { config } from '../config.js';
 import { AI_QUESTION_WIRE, AI_SUMMARY_WIRE } from './schemas.js';
 import { QUESTION_SYSTEM_PROMPT, SUMMARY_SYSTEM_PROMPT } from './prompt.js';
+import { AiUnavailableError, OpenAIProvider, GeminiProvider } from './providers-http.js';
 
-export class AiUnavailableError extends Error {}
+export { AiUnavailableError, OpenAIProvider, GeminiProvider };
 
 class AnthropicProvider {
   constructor() {
@@ -146,8 +148,18 @@ class MockProvider {
 let provider = null;
 
 export function getProvider() {
-  if (!provider) provider = config.ai.provider === 'anthropic' ? new AnthropicProvider() : new MockProvider();
+  if (!provider) provider = createProvider(config.ai.provider);
   return provider;
+}
+
+export function createProvider(name) {
+  switch (name) {
+    case 'anthropic': return new AnthropicProvider();
+    case 'openai': return new OpenAIProvider();
+    case 'gemini': return new GeminiProvider();
+    case 'mock': return new MockProvider();
+    default: throw new Error(`Unknown AI_PROVIDER "${name}" (expected anthropic, openai, gemini or mock)`);
+  }
 }
 
 /** Test hook: inject a provider implementing nextQuestion/summarize. */

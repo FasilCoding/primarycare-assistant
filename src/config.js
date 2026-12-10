@@ -41,6 +41,9 @@ function int(name, def) {
   return Number.isFinite(v) ? v : def;
 }
 
+const aiProvider = (env.AI_PROVIDER || (env.ANTHROPIC_API_KEY ? 'anthropic' : env.OPENAI_API_KEY ? 'openai'
+  : (env.GEMINI_API_KEY || env.GOOGLE_API_KEY) ? 'gemini' : 'mock')).toLowerCase();
+
 export const config = {
   env: env.NODE_ENV || 'development',
   isProd,
@@ -59,10 +62,15 @@ export const config = {
   fieldKey: Buffer.from(secret('FIELD_ENCRYPTION_KEY', 32), 'base64'),
   bootstrapToken: env.PLATFORM_BOOTSTRAP_TOKEN || null,
 
-  // AI provider (§8.10). "anthropic" requires credentials; "mock" is deterministic/offline.
+  // AI provider (§8.10): "anthropic", "openai", "gemini" (each needs its API key) or
+  // "mock" (deterministic/offline). Without AI_PROVIDER the first key found picks it.
   ai: {
-    provider: env.AI_PROVIDER || (env.ANTHROPIC_API_KEY ? 'anthropic' : 'mock'),
-    model: env.AI_MODEL || 'claude-opus-5-5',
+    provider: aiProvider,
+    // Claude has a default; for OpenAI and Gemini set AI_MODEL to a model your account offers.
+    model: env.AI_MODEL || (aiProvider === 'anthropic' ? 'claude-opus-5-5' : aiProvider === 'mock' ? 'mock/deterministic-v1' : null),
+    openai: { apiKey: env.OPENAI_API_KEY || null, baseUrl: env.OPENAI_BASE_URL || 'https://api.openai.com/v1' },
+    gemini: { apiKey: env.GEMINI_API_KEY || env.GOOGLE_API_KEY || null,
+      baseUrl: env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta' },
     effort: env.AI_EFFORT || 'low',
     timeoutMs: int('AI_TIMEOUT_MS', 20000),
     promptVersion: '2026-12-09.1',

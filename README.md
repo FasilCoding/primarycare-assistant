@@ -53,7 +53,15 @@ Without `npm run seed:demo`, the server prints a one-time **bootstrap token**. U
 Everything is optional in development. See [.env.example](.env.example).
 
 - **Database:** the default is embedded **PGlite** (PostgreSQL compiled to WASM) in `./data/pglite`, so nothing needs installing. Set `DATABASE_URL` to use a real PostgreSQL 15+ server. On first run the app creates its schemas, row-level security policies and the non-superuser `pca_app` role.
-- **AI:** with no Anthropic credentials, a deterministic offline **mock** provider is used, which suits demos and tests. To use Claude, run `ant auth login` or set `ANTHROPIC_API_KEY`, then set `AI_PROVIDER=anthropic`. The default model is `claude-opus-5-5` and the default effort is `low`, for latency. Production AI calls need a BAA and must use an approved HIPAA-eligible configuration (§8.10, §14.5).
+- **AI:** with no AI credentials, a deterministic offline **mock** provider is used, which suits demos and tests. Pick a real provider with `AI_PROVIDER`:
+
+  | `AI_PROVIDER` | Credentials | `AI_MODEL` |
+  |---|---|---|
+  | `anthropic` | `ant auth login` or `ANTHROPIC_API_KEY` | optional, default `claude-opus-5-5` (effort `AI_EFFORT`, default `low`) |
+  | `openai` | `OPENAI_API_KEY` (`OPENAI_BASE_URL` for Azure OpenAI or a compatible server) | **required**: a model that supports `json_schema` Structured Outputs |
+  | `gemini` | `GEMINI_API_KEY` | **required**: a model that supports `responseJsonSchema` |
+
+  Every provider gets the same de-identified text, prompts and output schema, and every response goes through the same local validation, safety rules and fallbacks. If a provider fails or refuses, patients get the fallback questions and clinicians get the template summary. Production AI calls need a BAA and must use an approved HIPAA-eligible configuration (§8.10, §14.5); OpenAI and Google each offer their own BAA programmes for eligible services. The usage cost estimate in the platform admin only knows Claude prices, so it shows $0 for other models.
 - **SMS:** the default `console` provider records messages at `/dev/outbox` and simulates delivery receipts. `SMS_PROVIDER=twilio` sends real texts and verifies webhook signatures at `/webhooks/sms/status` and `/webhooks/sms/inbound`. Inbound STOP, START and HELP are handled there.
 - **Secrets:** in production, `TOKEN_PEPPER` and `FIELD_ENCRYPTION_KEY` are required. In development they are generated into `./data/dev-secrets.json`, which is gitignored.
 

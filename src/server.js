@@ -17,6 +17,7 @@ import { startJobs, stopJobs } from './services/jobs.js';
 import { devOutbox } from './services/sms.js';
 import { escalationOutbox } from './services/notifications.js';
 import { billingWebhookRouter, devCheckoutRouter } from './routes/billing.js';
+import { getProvider } from './ai/provider.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = path.join(here, '..', 'public');
@@ -91,6 +92,7 @@ export function createApp() {
 }
 
 export async function start() {
+  getProvider(); // fail fast on a missing AI key/model or an unknown AI_PROVIDER
   await initDb();
   const app = createApp();
   const server = app.listen(config.port, async () => {
