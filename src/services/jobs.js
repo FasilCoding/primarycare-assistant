@@ -9,6 +9,7 @@ import { expireSession } from './sessions.js';
 import { scheduleSummary } from './summaries.js';
 import { notify, sendEscalation, publish } from './notifications.js';
 import { getSmsProvider } from './sms.js';
+import { runBilling } from './billing.js';
 
 async function recordRun(name, fn) {
   try {
@@ -138,6 +139,7 @@ export async function handleSmsStatus(providerMessageId, status, errorCode = nul
 
 let timers = [];
 let lastPurge = 0;
+let lastBilling = 0;
 
 export function startJobs() {
   getSmsProvider().onStatus = (id, st, err) => handleSmsStatus(id, st, err).catch(() => {});
@@ -147,6 +149,10 @@ export function startJobs() {
     await recordRun('ensure_summaries', ensureSummaries);
     await recordRun('escalate_alerts', escalateAlerts);
     await recordRun('expire_break_glass', expireBreakGlass);
+    if (Date.now() - lastBilling > 300_000) {
+      lastBilling = Date.now();
+      await recordRun('billing', runBilling);
+    }
     if (Date.now() - lastPurge > 3600_000) {
       lastPurge = Date.now();
       await recordRun('retention_purge', retentionPurge);

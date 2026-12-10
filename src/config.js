@@ -102,6 +102,16 @@ export const config = {
     sweepSeconds: int('JOB_SWEEP_SECONDS', 15),
   },
 
+  // Billing (trial -> monthly subscription billed per active patient). "stripe" needs
+  // STRIPE_SECRET_KEY; "dev" is an offline simulator (development/test only).
+  billing: {
+    provider: env.BILLING_PROVIDER || (env.STRIPE_SECRET_KEY ? 'stripe' : (isProd ? 'none' : 'dev')),
+    stripeSecretKey: env.STRIPE_SECRET_KEY || null,
+    stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET || null,
+    currency: 'usd',
+    defaultTrialDays: int('BILLING_TRIAL_DAYS', 30),
+  },
+
   consentVersions: {
     ai_disclosure: 'ai-disclosure-v1',
     emergency_disclaimer: 'emergency-disclaimer-v1',

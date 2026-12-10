@@ -100,6 +100,9 @@ tr.alert-row { background: var(--danger-bg); }
 .human-block { background: #fff; border: 2px solid var(--ok); border-radius: var(--radius); padding: .75rem 1rem; }
 .human-label { font-size: .8rem; font-weight: 800; color: var(--ok); text-transform: uppercase; letter-spacing: .04em; }
 .alert-banner { background: var(--danger); color: #fff; padding: .75rem 1rem; font-weight: 700; display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; }
+.billing-banner { padding: .6rem 1rem; display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; font-weight: 600; }
+.billing-banner.info { background: #e8f1fb; color: #0b3d6e; }
+.billing-banner.warn { background: #fff4d6; color: #5c3b00; }
 .alert-banner button { background: #fff; color: var(--danger); border-color: #fff; }
 dialog { border: none; border-radius: var(--radius); padding: 1.25rem; max-width: 560px; width: calc(100% - 2rem); }
 dialog::backdrop { background: rgba(0,0,0,.45); }
@@ -109,7 +112,9 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; }
 pre.export { white-space: pre-wrap; background: #fff; border: 1px solid var(--border); padding: 1rem; border-radius: var(--radius); }
 @media print {
-  .topbar, nav.tabs, .no-print, .alert-banner, button { display: none !important; }
+  .topbar, nav.tabs, .no-print, .alert-banner, .billing-banner, button { display: none !important; }
   body { background: #fff; }
   .card { border: none; }
 }
+
+.big-number { font-size: 2.5rem; font-weight: 700; line-height: 1; margin: 0; }

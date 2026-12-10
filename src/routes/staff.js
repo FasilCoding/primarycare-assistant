@@ -14,6 +14,7 @@ import {
 } from '../auth/index.js';
 import * as sessions from '../services/sessions.js';
 import { subscribe } from '../services/notifications.js';
+import { bannerInfo } from '../services/billing.js';
 
 export const authRouter = express.Router();
 export const staffRouter = express.Router();
@@ -57,12 +58,13 @@ authRouter.post('/mfa', limiter('staff-mfa', 20, 15 * 60_000), async (req, res) 
   res.json({ ok: true });
 });
 
-authRouter.get('/me', requireStaff({ practiceOptional: true }), (req, res) => {
+authRouter.get('/me', requireStaff({ practiceOptional: true }), async (req, res) => {
   const s = req.staff;
+  const billingInfo = s.practiceId ? await tenant(s.practiceId, (q) => bannerInfo(q, s.practiceId)) : null;
   const practices = [...new Map(s.memberships.filter((m) => m.status === 'active')
     .map((m) => [m.practice_id, { id: m.practice_id, name: m.practice_name }])).values()];
   res.json({ user: { id: s.userId, name: s.name, email: s.email }, csrf: s.csrf, activePracticeId: s.practiceId,
-    roles: s.roles, practices, idleMinutes: config.session.staffIdleMinutes });
+    roles: s.roles, practices, idleMinutes: config.session.staffIdleMinutes, billing: billingInfo });
 });
 
 authRouter.post('/practice', requireStaff({ practiceOptional: true }), async (req, res) => {

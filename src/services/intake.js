@@ -10,6 +10,7 @@ import { decideNext } from '../ai/engine.js';
 import { notify } from './notifications.js';
 import { TERMINAL, terminateInTx, expireSession } from './sessions.js';
 import { loadHistory, persistInteractions, scheduleSummary } from './summaries.js';
+import { recordUsage } from './billing.js';
 
 export const INITIAL_QUESTION = 'What brings you in today?';
 export const PREFER_NOT = 'Prefer not to answer';
@@ -82,7 +83,7 @@ export async function verifyIdentity(token, input, meta) {
       [t.id, windowStart]);
     if (fails.n >= config.session.verifyMaxAttempts) throw new HttpError(423, 'locked', 'Too many attempts. Please contact the front desk.');
 
-    const p = await q.one(`select p.phone_last4, p.dob_enc from identity.session_identity_links l
+    const p = await q.one(`select p.phone_last4, p.dob_enc, l.patient_id from identity.session_identity_links l
                            join identity.patients p on p.id = l.patient_id where l.session_id = $1`, [t.session_id]);
     const settings = await practiceBranding(q, t.practice_id);
     let ok = typeof input.last4 === 'string' && /^\d{4}$/.test(input.last4) && safeEqual(input.last4, p.phone_last4);
@@ -119,6 +120,8 @@ export async function verifyIdentity(token, input, meta) {
                values ($1,$2,1,$3,'free_text','fixed') on conflict (session_id, question_number) do nothing`,
       [t.practice_id, t.session_id, INITIAL_QUESTION]);
     }
+    // Billing: this patient counts as active in the practice's current billing cycle.
+    await recordUsage(q, t.practice_id, p.patient_id, t.session_id);
     await audit(q, { practiceId: t.practice_id, actorType: 'patient', sessionId: t.session_id, ip: meta.ip, userAgent: meta.userAgent,
       action: 'patient.verified', resourceType: 'session_token', resourceId: t.id });
     await notify(q, t.practice_id, { type: 'session_updated', audience: 'all', sessionId: t.session_id });

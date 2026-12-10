@@ -109,9 +109,52 @@
       return showPracticePicker();
     }
     resetIdle();
+    if (await handleBillingReturn()) tab = 'admin';
     tab = tab || (clinical() ? 'clinical' : has('front_desk', 'nurse', 'physician') ? 'frontdesk' : 'admin');
     connectEvents();
     renderShell();
+  }
+
+  // Returning from the payment provider's card page (?billing_session=... or ?billing_cancelled=1).
+  async function handleBillingReturn() {
+    const params = new URLSearchParams(location.search);
+    const sessionId = params.get('billing_session');
+    const cancelled = params.get('billing_cancelled');
+    if (!sessionId && !cancelled) return false;
+    history.replaceState(null, '', '/staff/');
+    if (!has('practice_admin')) return false;
+    if (cancelled) { toast('No payment method was added.'); return true; }
+    try {
+      const r = await api('/admin/billing/checkout/confirm', { method: 'POST', body: { sessionId } });
+      toast(r.ok ? 'Payment method saved. Your subscription will start automatically.' : (r.message || 'The payment method was not added.'), 7000);
+      me = await api('/auth/me');
+    } catch (ex) { toast(ex.message, 7000); }
+    return true;
+  }
+
+  function money(cents) { return `$${(Number(cents || 0) / 100).toFixed(2)}`; }
+  function day(ts) { return ts ? new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—'; }
+
+  /** Trial / payment banner shown to every staff role (payment prompts only to practice admins). */
+  function billingBanner() {
+    const b = me.billing;
+    if (!b) return null;
+    const admin = has('practice_admin');
+    const goBilling = admin ? h('button', { type: 'button', class: 'small', onclick: () => { tab = 'admin'; renderShell(); } },
+      b.paymentMethodReady ? 'View billing' : 'Add payment method') : null;
+    if (b.status === 'trialing') {
+      const n = b.trialDaysRemaining;
+      const text = n === 0 ? 'Free trial ends today.' : `Free trial: ${n} day${n === 1 ? '' : 's'} remaining (ends ${day(b.trialEndsAt)}).`;
+      const extra = admin && !b.paymentMethodReady ? ' Add a payment method to continue without interruption.'
+        : (b.paymentMethodReady ? ' Your subscription starts automatically when the trial ends.' : '');
+      return h('div', { class: `billing-banner ${n <= 7 ? 'warn' : 'info'}`, role: 'status' }, h('span', {}, text + extra), goBilling);
+    }
+    if (b.status === 'past_due' && admin) {
+      return h('div', { class: 'billing-banner warn', role: 'status' },
+        h('span', {}, b.paymentMethodReady ? 'A subscription payment failed. Update the payment method or retry the payment.'
+          : 'Your trial has ended. Add a payment method to keep your subscription in good standing.'), goBilling);
+    }
+    return null;
   }
 
   function showPracticePicker() {
@@ -164,6 +207,7 @@
         clinical() ? h('label', { class: 'check small' }, h('input', { type: 'checkbox', checked: soundOn, onchange: (e) => { soundOn = e.target.checked; } }), 'Alert sound') : null,
         h('span', {}, `${me.user.name} (${me.roles.join(', ')})`),
         h('button', { type: 'button', class: 'link', onclick: logout }, 'Sign out')),
+      billingBanner(),
       alertBar,
       h('nav', { class: 'tabs', role: 'tablist' }, tabs.map(([id, label]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(tab === id),
         onclick: () => { tab = id; renderShell(); } }, label))),
@@ -465,9 +509,45 @@
     document.body.appendChild(a); a.click(); a.remove();
   }
 
+  // ── Billing (practice admin) ──
+  const BILLING_STATUS_LABEL = { trialing: 'Free trial', active: 'Subscribed', past_due: 'Payment needed', canceled: 'Canceled' };
+  function billingCard(b) {
+    const addCard = async () => {
+      try { const r = await api('/admin/billing/checkout', { method: 'POST', body: {} }); location.assign(r.url); } catch (ex) { toast(ex.message, 7000); }
+    };
+    const trial = b.status === 'trialing';
+    const rows = [
+      ['Status', h('span', {}, h('span', { class: `badge ${b.status === 'active' ? 'ok' : b.status === 'past_due' ? 'warn' : 'info'}` }, BILLING_STATUS_LABEL[b.status] || b.status))],
+      trial ? ['Trial', `${b.trialDaysRemaining} day(s) remaining · ends ${day(b.trialEndsAt)}${b.trialExtendedDays ? ` (extended ${b.trialExtendedDays} days)` : ''}`] : null,
+      [trial ? 'Trial period' : 'Current billing cycle', `${day(b.periodStart)} – ${day(b.periodEnd)}`],
+      ['Price', `${money(b.pricing.perActivePatientCents)} per active patient${b.pricing.baseFeeCents ? ` + ${money(b.pricing.baseFeeCents)} per month` : ''}`],
+      [trial ? 'Charge for the trial' : 'Estimated charge this cycle', trial ? '$0.00 (free trial)' : `${money(b.estimatedChargeCents)} on ${day(b.nextChargeAt)}`],
+      ['Payment method', b.paymentMethodLabel || 'None on file'],
+    ].filter(Boolean);
+    return h('section', { class: 'card stack' },
+      h('h2', {}, 'Subscription and billing'),
+      h('div', { class: 'kv' }, ...rows.flatMap(([k, v]) => [h('span', {}, k), typeof v === 'string' ? h('strong', {}, v) : v])),
+      h('p', { class: 'small muted' }, `An active patient is anyone who verified and started at least one intake during the billing cycle. ${trial
+        ? 'Your subscription starts automatically when the trial ends.' : 'You are charged when each cycle ends.'}`),
+      b.provider === 'dev' ? h('p', { class: 'small muted' }, 'Development payment simulator: no real charges.') : null,
+      h('div', { class: 'row' }, h('button', { type: 'button', onclick: addCard }, b.paymentMethodReady ? 'Update payment method' : 'Add payment method')),
+      b.invoices.length ? h('div', { class: 'stack' }, h('h3', {}, 'Invoices'),
+        h('table', {}, h('thead', {}, h('tr', {}, ['Cycle', 'Active patients', 'Amount', 'Status', ''].map((t) => h('th', {}, t)))),
+          h('tbody', {}, b.invoices.map((i) => h('tr', {},
+            h('td', {}, `${day(i.period_start)} – ${day(i.period_end)}`), h('td', {}, String(i.active_patients)), h('td', {}, money(i.amount_cents)),
+            h('td', {}, i.status.replace('_', ' ') + (i.failure_reason ? ` — ${i.failure_reason}` : '')),
+            h('td', {}, i.status === 'failed' ? h('button', { type: 'button', class: 'small secondary', onclick: async () => {
+              try {
+                const r = await api(`/admin/billing/invoices/${i.id}/retry`, { method: 'POST', body: {} });
+                toast(r.status === 'paid' ? 'Payment succeeded.' : 'The payment did not go through. Update the payment method.', 6000);
+                me = await api('/auth/me'); renderShell();
+              } catch (ex) { toast(ex.message, 6000); }
+            } }, 'Retry payment') : null)))))) : null);
+  }
+
   // ── Practice admin ──
   async function adminView(main) {
-    const [s, staff, usage, auditRows] = await Promise.all([api('/admin/settings'), api('/admin/staff'), api('/admin/usage?days=30'), api('/admin/audit')]);
+    const [s, staff, auditRows, bill] = await Promise.all([api('/admin/settings'), api('/admin/staff'), api('/admin/audit'), api('/admin/billing')]);
     const f = {
       name: h('input', { type: 'text', value: s.name, id: 'a-name' }),
       displayName: h('input', { type: 'text', value: s.displayName || '', id: 'a-dn' }),
@@ -489,6 +569,7 @@
     const dsrOut = h('div');
 
     main.replaceChildren(
+      billingCard(bill),
       h('div', { class: 'grid2' },
         h('form', { class: 'card', onsubmit: async (e) => {
           e.preventDefault();
@@ -504,18 +585,9 @@
         field('Escalation contacts', f.esc, 'Phone numbers or emails for unacknowledged safety alerts (one per line). Messages contain no patient information.'),
         h('p', { class: 'small muted' }, `Data retention: ${s.retentionDays} days after an intake ends (set by the platform administrator).${s.legalHold ? ' Legal hold active.' : ''}`),
         h('button', { type: 'submit' }, 'Save settings')),
-        h('div', { class: 'card stack' }, h('h2', {}, 'Usage (last 30 days)'),
-          h('div', { class: 'kv' },
-            h('span', {}, 'Sessions'), h('strong', {}, String(usage.sessions)),
-            h('span', {}, 'Avg questions (completed)'), h('strong', {}, String(usage.avg_questions ?? '—')),
-            h('span', {}, 'Avg minutes to complete'), h('strong', {}, String(usage.avg_minutes ?? '—')),
-            h('span', {}, 'Texts sent / delivered / failed'), h('strong', {}, `${usage.sms.messages} / ${usage.sms.delivered} / ${usage.sms.failed}`),
-            h('span', {}, 'SMS cost (est.)'), h('strong', {}, `$${(usage.sms.cost_cents / 100).toFixed(2)}`),
-            h('span', {}, 'AI calls (invalid)'), h('strong', {}, `${usage.ai.calls} (${usage.ai.invalid})`),
-            h('span', {}, 'AI cost (est.)'), h('strong', {}, `$${usage.ai.estimated_cost_usd}`),
-            h('span', {}, 'Safety alerts (false positives)'), h('strong', {}, `${usage.alerts.total} (${usage.alerts.false_positives})`),
-            h('span', {}, 'Avg seconds to acknowledge'), h('strong', {}, String(usage.alerts.avg_ack_seconds ?? '—'))),
-          h('h3', {}, 'By status'), h('ul', {}, usage.byStatus.map((b) => h('li', {}, `${b.status}: ${b.n}`))))),
+        h('div', { class: 'card stack' }, h('h2', {}, 'Patients'),
+          h('p', { class: 'big-number' }, String(bill.activePatients)),
+          h('p', {}, `patient${bill.activePatients === 1 ? '' : 's'} used the intake this billing cycle (${day(bill.periodStart)} – ${day(bill.periodEnd)}).`))),
       h('section', { class: 'card' }, h('h2', {}, 'Staff'),
         h('table', {}, h('thead', {}, h('tr', {}, ['Name', 'Email', 'Roles', 'MFA', 'Status', ''].map((t) => h('th', {}, t)))),
           h('tbody', {}, staff.staff.map((u) => {

@@ -1,6 +1,6 @@
 // Practice administration (§3.1, §20.1, D6): profile/branding, staff
 // invitations and roles, link expiry and verification mode, SMS settings,
-// usage reports, audit history and data-subject request support (§14.11).
+// patient counts (detailed usage is platform-admin only), audit history and data-subject request support (§14.11).
 // Practice admins see no clinical content unless they also hold a clinical role.
 import express from 'express';
 import { tenant } from '../db/index.js';
@@ -12,6 +12,7 @@ import { normalizeUsPhone, maskPhone, last4 } from '../lib/phone.js';
 import { requireStaff, requireRole, isClinical } from '../auth/index.js';
 import { TERMINAL } from '../services/sessions.js';
 import { purgeSession } from '../services/jobs.js';
+import * as billing from '../services/billing.js';
 
 const router = express.Router();
 router.use(requireStaff(), requireRole('practice_admin'));
@@ -124,33 +125,29 @@ router.post('/staff/:userId/deactivate', async (req, res) => {
   res.json({ ok: true });
 });
 
-router.get('/usage', async (req, res) => {
-  const days = Math.min(365, Math.max(1, Number.parseInt(req.query.days, 10) || 30));
+// ── Billing: trial, subscription, payment method, invoices ──
+router.get('/billing', async (req, res) => {
   const out = await tenant(req.staff.practiceId, async (q) => {
-    const byStatus = await q(`select status, count(*)::int as n from clinical.intake_sessions
-                              where created_at > now() - ($1 || ' days')::interval group by status`, [String(days)]);
-    const agg = await q.one(`select count(*)::int as sessions,
-                                    round(avg(questions_answered) filter (where status = 'completed'), 2) as avg_questions,
-                                    round(avg(extract(epoch from (completed_at - started_at)) / 60) filter (where status = 'completed'), 1) as avg_minutes
-                             from clinical.intake_sessions where created_at > now() - ($1 || ' days')::interval`, [String(days)]);
-    const sms = await q.one(`select count(*)::int as messages, coalesce(sum(segments),0)::int as segments, coalesce(sum(cost_cents),0)::float as cost_cents,
-                                    count(*) filter (where status = 'delivered')::int as delivered,
-                                    count(*) filter (where status in ('failed','undelivered'))::int as failed
-                             from core.sms_messages where created_at > now() - ($1 || ' days')::interval`, [String(days)]);
-    const ai = await q.one(`select count(*)::int as calls, coalesce(sum(input_tokens),0)::int as input_tokens, coalesce(sum(output_tokens),0)::int as output_tokens,
-                                   count(*) filter (where validation_status <> 'valid')::int as invalid
-                            from clinical.ai_interactions where created_at > now() - ($1 || ' days')::interval`, [String(days)]);
-    const alerts = await q.one(`select count(*)::int as total, count(*) filter (where resolution_category = 'false_positive')::int as false_positives,
-                                       round(avg(extract(epoch from (acknowledged_at - created_at))) filter (where acknowledged_at is not null))::int as avg_ack_seconds
-                                from clinical.safety_alerts where created_at > now() - ($1 || ' days')::interval`, [String(days)]);
-    await audit(q, { ...actorFrom(req), action: 'admin.usage_read', metadata: { days } });
-    return { days, byStatus, ...agg, sms, ai, alerts };
+    const view = await billing.accountView(q, req.staff.practiceId);
+    const invoices = await billing.invoicesFor(q, req.staff.practiceId);
+    await audit(q, { ...actorFrom(req), action: 'billing.read' });
+    return { ...view, invoices };
   });
-  // AI cost estimate at list prices for the configured model (USD per MTok).
-  const PRICES = { 'claude-opus-5-5': [4, 20], 'claude-sonnet-5-5': [2, 10], 'claude-haiku-5-5': [0.1, 0.5] };
-  const [pin, pout] = PRICES[config.ai.model] || [0, 0];
-  out.ai.estimated_cost_usd = Number(((out.ai.input_tokens * pin + out.ai.output_tokens * pout) / 1e6).toFixed(2));
   res.json(out);
+});
+
+router.post('/billing/checkout', async (req, res) => {
+  const s = await billing.startCheckout(req.staff.practiceId);
+  await tenant(req.staff.practiceId, (q) => audit(q, { ...actorFrom(req), action: 'billing.checkout_started' }));
+  res.json({ url: s.url });
+});
+
+router.post('/billing/checkout/confirm', async (req, res) => {
+  res.json(await billing.confirmCheckout(req.staff.practiceId, req.body?.sessionId, req.staff));
+});
+
+router.post('/billing/invoices/:id/retry', async (req, res) => {
+  res.json(await billing.retryInvoice(req.staff.practiceId, uuidParam(req.params.id), req.staff));
 });
 
 router.get('/audit', async (req, res) => {

@@ -10,7 +10,10 @@ export async function seedReferenceData() {
     [SAFETY_RULE_VERSION, JSON.stringify(rulesSnapshot()), SAFETY_APPROVED_BY]);
     await q(`insert into core.platform_config (key, value) values
                ('maintenance_banner', '""'::jsonb),
-               ('ai_cost_budget_cents_per_session', '25'::jsonb)
+               ('ai_cost_budget_cents_per_session', '25'::jsonb),
+               ('billing_trial_days', '30'::jsonb),
+               ('billing_base_fee_cents', '0'::jsonb),
+               ('billing_per_active_patient_cents', '200'::jsonb)
              on conflict (key) do nothing`);
   });
 }

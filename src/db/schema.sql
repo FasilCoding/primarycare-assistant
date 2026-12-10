@@ -239,13 +239,52 @@ create table if not exists core.dsr_requests (
   created_at timestamptz not null default now()
 );
 
-create table if not exists core.subscriptions (
+-- Billing (trial -> monthly subscription). No PHI: practice ids, patient uuids, counts, amounts.
+drop table if exists core.subscriptions;
+
+create table if not exists core.billing_accounts (
+  practice_id uuid primary key references core.practices(id) on delete cascade,
+  status text not null default 'trialing' check (status in ('trialing','active','past_due','canceled')),
+  trial_started_at timestamptz not null default now(),
+  trial_ends_at timestamptz not null,
+  trial_extended_days int not null default 0,
+  current_period_start timestamptz not null,
+  current_period_end timestamptz not null,
+  provider text not null,
+  customer_id text,
+  payment_method_ready boolean not null default false,
+  payment_method_label text,
+  subscribed_at timestamptz,
+  updated_at timestamptz not null default now()
+);
+
+-- One row per intake session a verified patient started; distinct patient_id per billing
+-- period = active patients. Kept after clinical retention purge (ids only, no PHI).
+create table if not exists core.billing_usage (
+  id bigint generated always as identity primary key,
+  practice_id uuid not null references core.practices(id) on delete cascade,
+  patient_id uuid not null,
+  session_id uuid not null unique,
+  occurred_at timestamptz not null default now()
+);
+create index if not exists billing_usage_practice_idx on core.billing_usage (practice_id, occurred_at);
+
+create table if not exists core.billing_invoices (
   id uuid primary key default gen_random_uuid(),
-  practice_id uuid not null references core.practices(id),
-  plan text not null,
-  status text not null,
-  period_start date,
-  period_end date
+  practice_id uuid not null references core.practices(id) on delete cascade,
+  period_start timestamptz not null,
+  period_end timestamptz not null,
+  active_patients int not null,
+  base_fee_cents int not null,
+  per_patient_cents int not null,
+  amount_cents int not null,
+  status text not null default 'pending' check (status in ('pending','paid','failed','no_charge','void')),
+  provider_invoice_id text,
+  failure_reason text,
+  attempts int not null default 0,
+  created_at timestamptz not null default now(),
+  paid_at timestamptz,
+  unique (practice_id, period_start)
 );
 
 create table if not exists core.job_runs (
@@ -501,7 +540,8 @@ declare t text;
 begin
   foreach t in array array[
     'core.practice_settings','core.staff_practice_memberships','core.staff_invitations','core.notifications',
-    'core.sms_messages','core.idempotency_keys','core.dsr_requests','core.subscriptions',
+    'core.sms_messages','core.idempotency_keys','core.dsr_requests',
+    'core.billing_accounts','core.billing_usage','core.billing_invoices',
     'identity.patients','identity.session_identity_links','identity.consents',
     'clinical.intake_sessions','clinical.session_tokens','clinical.verify_attempts','clinical.intake_questions',
     'clinical.intake_responses','clinical.clinical_summaries','clinical.physician_notes','clinical.safety_alerts',

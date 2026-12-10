@@ -9,6 +9,8 @@ import { audit, actorFrom, verifyAuditChain } from '../lib/audit.js';
 import { limiter } from '../lib/rateLimit.js';
 import { badRequest, notFound, conflict, forbidden, unauthorized, uuidParam, str, clientIp } from '../lib/http.js';
 import { hmac, randomToken, hashPassword, passwordPolicyError, newTotpSecret, encrypt, decrypt, otpauthUrl, safeEqual } from '../lib/crypto.js';
+import * as billing from '../services/billing.js';
+import { practiceUsage } from '../services/usage.js';
 import { PLATFORM_COOKIE, cookieOpts, platformLogin, platformMfa, preMfaPlatformSession, requirePlatform, revokeSession } from '../auth/index.js';
 
 const router = express.Router();
@@ -132,6 +134,7 @@ router.post('/practices', async (req, res) => {
     await q(`insert into core.practice_settings (practice_id, display_name) values ($1,$2)`, [pr.id, name]);
     await q(`insert into core.staff_invitations (practice_id, email, roles, token_hash, invited_by, expires_at)
              values ($1,$2,$3,$4,$5, now() + interval '7 days')`, [pr.id, adminEmail, ['practice_admin'], hmac(token, 'invite'), `platform:${req.platformAdmin.id}`]);
+    await billing.ensureAccount(q, pr.id); // free trial starts at onboarding
     await audit(q, { ...actorFrom(req), practiceId: pr.id, action: 'platform.practice_created', resourceType: 'practice', resourceId: pr.id });
     return pr;
   });
@@ -214,12 +217,47 @@ router.get('/config', async (_req, res) => {
 
 router.put('/config/:key', async (req, res) => {
   const key = String(req.params.key);
-  if (!['maintenance_banner', 'ai_cost_budget_cents_per_session'].includes(key)) throw badRequest('validation_error', 'Unknown config key.');
+  const NUMERIC = { ai_cost_budget_cents_per_session: [0, 10000], billing_trial_days: [1, 365], billing_base_fee_cents: [0, 10_000_000],
+    billing_per_active_patient_cents: [0, 100_000] };
+  if (!['maintenance_banner', ...Object.keys(NUMERIC)].includes(key)) throw badRequest('validation_error', 'Unknown config key.');
+  if (NUMERIC[key]) {
+    const v = Number(req.body?.value);
+    if (!Number.isInteger(v) || v < NUMERIC[key][0] || v > NUMERIC[key][1]) {
+      throw badRequest('validation_error', `Value must be a whole number from ${NUMERIC[key][0]} to ${NUMERIC[key][1]}.`);
+    }
+    req.body.value = v;
+  }
   await sys(async (q) => {
     await q(`update core.platform_config set value = $2, updated_at = now() where key = $1`, [key, JSON.stringify(req.body?.value ?? null)]);
     await audit(q, { ...actorFrom(req), action: 'platform.config_updated', resourceType: 'platform_config', resourceId: key });
   });
   res.json({ ok: true });
+});
+
+// ── Billing: active patients per billing cycle, trials, subscriptions ──
+router.get('/billing', async (req, res) => {
+  const out = await billing.platformOverview();
+  await sys((q) => audit(q, { ...actorFrom(req), action: 'platform.billing_read' }));
+  res.json(out);
+});
+
+// Detailed usage for one practice (aggregates only, shown when the admin clicks Details).
+router.get('/practices/:id/usage', async (req, res) => {
+  const id = uuidParam(req.params.id);
+  if (!(await sys((q) => q.one(`select 1 from core.practices where id = $1`, [id])))) throw notFound();
+  const out = await practiceUsage(id, req.query.days);
+  await sys((q) => audit(q, { ...actorFrom(req), practiceId: id, action: 'platform.practice_usage_read', metadata: { days: out.days } }));
+  res.json(out);
+});
+
+router.post('/practices/:id/trial/extend', async (req, res) => {
+  res.json(await billing.extendTrial(uuidParam(req.params.id), req.body?.days, actorFrom(req)));
+});
+
+router.post('/billing/run', async (req, res) => {
+  const r = await billing.runBilling();
+  await sys((q) => audit(q, { ...actorFrom(req), action: 'platform.billing_run', metadata: r }));
+  res.json(r);
 });
 
 // ── Break-glass (§3.2, §14.5) ──

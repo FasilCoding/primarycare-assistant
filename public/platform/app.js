@@ -60,8 +60,99 @@
     }, extra);
   }
 
+  const money = (c) => `$${(Number(c || 0) / 100).toFixed(2)}`;
+  const day = (ts) => (ts ? new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—');
+  const BILLING_LABEL = { trialing: 'Free trial', active: 'Subscribed', past_due: 'Payment needed', canceled: 'Canceled' };
+
+  /** Active patients per practice in the current billing cycle, trials and pricing. */
+  function billingSection(bill) {
+    const pr = bill.pricing;
+    const trialDays = h('input', { type: 'number', min: '1', max: '365', value: String(pr.trialDays), id: 'bp-trial' });
+    const perPatient = h('input', { type: 'number', min: '0', step: '0.01', value: (pr.perActivePatientCents / 100).toFixed(2), id: 'bp-pp' });
+    const baseFee = h('input', { type: 'number', min: '0', step: '0.01', value: (pr.baseFeeCents / 100).toFixed(2), id: 'bp-base' });
+    const totals = bill.practices.reduce((t, p) => ({ active: t.active + p.activePatients, est: t.est + p.estimatedChargeCents }), { active: 0, est: 0 });
+    return h('section', { class: 'card stack' },
+      h('h2', {}, 'Subscriptions and active patients'),
+      h('p', { class: 'small muted' }, `Active patients = distinct patients who verified and started at least one intake in the practice's current billing cycle (the trial period during a trial). Payment provider: ${bill.provider}.`),
+      h('table', {}, h('thead', {}, h('tr', {}, ['Practice', 'Subscription', 'Billing cycle', 'Active patients', 'Est. charge', 'Payment method', ''].map((t) => h('th', {}, t)))),
+        h('tbody', {}, bill.practices.map((p) => {
+          const days = h('input', { type: 'number', min: '1', max: '180', value: '14', class: 'small', 'aria-label': `Days to extend trial for ${p.name}` });
+          const canExtend = p.status === 'trialing' || (p.status === 'past_due' && !p.paymentMethodReady);
+          return h('tr', {},
+            h('td', {}, p.name, p.practiceStatus !== 'active' ? h('div', { class: 'small muted' }, p.practiceStatus) : null),
+            h('td', {}, h('span', { class: `badge ${p.status === 'active' ? 'ok' : p.status === 'past_due' ? 'warn' : 'info'}` }, BILLING_LABEL[p.status] || p.status),
+              p.status === 'trialing' ? h('div', { class: 'small' }, `${p.trialDaysRemaining} day(s) left · ends ${day(p.trialEndsAt)}${p.trialExtendedDays ? ` · extended ${p.trialExtendedDays}d` : ''}`) : null),
+            h('td', { class: 'small' }, `${day(p.periodStart)} – ${day(p.periodEnd)}`),
+            h('td', {}, h('strong', {}, String(p.activePatients))),
+            h('td', {}, p.status === 'trialing' ? '$0.00 (trial)' : money(p.estimatedChargeCents)),
+            h('td', { class: 'small' }, p.paymentMethodLabel || 'None'),
+            h('td', {}, h('div', { class: 'row' },
+              h('button', { type: 'button', class: 'small', onclick: () => usageDetails(p) }, 'Details'),
+              canExtend ? h('div', { class: 'row' }, days, h('button', { type: 'button', class: 'small secondary', onclick: async () => {
+              if (!(await confirmDialog('Extend trial', `Extend the free trial for ${p.name} by ${days.value} day(s)?`, 'Extend'))) return;
+              try { await api(`/practices/${p.practiceId}/trial/extend`, { method: 'POST', body: { days: days.value } }); toast('Trial extended.'); main(); }
+              catch (ex) { toast(ex.message, 6000); }
+            } }, 'Extend trial')) : null)));
+        }))),
+      h('p', { class: 'small' }, `Total active patients this cycle: ${totals.active} · Estimated charges this cycle: ${money(totals.est)}`),
+      h('h3', {}, 'Pricing'),
+      h('form', { class: 'row', onsubmit: async (e) => {
+        e.preventDefault();
+        try {
+          await api('/config/billing_trial_days', { method: 'PUT', body: { value: Number(trialDays.value) } });
+          await api('/config/billing_per_active_patient_cents', { method: 'PUT', body: { value: Math.round(Number(perPatient.value) * 100) } });
+          await api('/config/billing_base_fee_cents', { method: 'PUT', body: { value: Math.round(Number(baseFee.value) * 100) } });
+          toast('Pricing saved. Applies to billing cycles that close from now on.'); main();
+        } catch (ex) { toast(ex.message, 6000); }
+      } }, h('label', { for: 'bp-trial' }, 'Trial length for new practices (days)'), trialDays,
+      h('label', { for: 'bp-pp' }, 'Price per active patient ($)'), perPatient,
+      h('label', { for: 'bp-base' }, 'Monthly base fee ($)'), baseFee,
+      h('button', { type: 'submit' }, 'Save pricing')));
+  }
+
+  /** All-practice usage, collapsed until the admin asks for it. */
+  function usageSummaryCard(usage) {
+    const body = h('div', { class: 'stack hidden' },
+      h('table', {}, h('thead', {}, h('tr', {}, ['Practice', 'Sessions 30d', 'Completed', 'Emergencies'].map((t) => h('th', {}, t)))),
+        h('tbody', {}, usage.perPractice.map((p) => h('tr', {}, h('td', {}, p.name), h('td', {}, String(p.sessions_30d)), h('td', {}, String(p.completed_30d)), h('td', {}, String(p.emergencies_30d)))))),
+      h('p', { class: 'small' }, `SMS (30d): ${usage.sms.messages} sent, ${usage.sms.failed} failed, $${(usage.sms.cost_cents / 100).toFixed(2)}`),
+      h('p', { class: 'small' }, `AI (7d): ${usage.ai.calls} calls, ${usage.ai.invalid} invalid, avg ${usage.ai.avg_latency_ms ?? '—'} ms, p95 ${usage.ai.p95_latency_ms ?? '—'} ms`));
+    const toggle = h('button', { type: 'button', class: 'small secondary', 'aria-expanded': 'false', onclick: () => {
+      const open = body.classList.toggle('hidden') === false;
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.textContent = open ? 'Hide details' : 'Show details';
+    } }, 'Show details');
+    return h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', {}, 'Usage'), h('span', { class: 'spacer' }), toggle),
+      h('p', { class: 'small muted' }, 'Platform-wide sessions, SMS and AI usage.'), body);
+  }
+
+  /** Detailed usage for one practice, loaded when the admin clicks Details. */
+  async function usageDetails(p) {
+    let u;
+    try { u = await api(`/practices/${p.practiceId}/usage?days=30`); } catch (ex) { return toast(ex.message, 6000); }
+    const kv = (rows) => h('div', { class: 'kv' }, ...rows.flatMap(([k, v]) => [h('span', {}, k), h('strong', {}, String(v ?? '—'))]));
+    dialog(`${p.name}: usage (last ${u.days} days)`, h('div', { class: 'stack' },
+      kv([
+        ['Patients (distinct, started an intake)', u.patients],
+        ['Active patients this billing cycle', p.activePatients],
+        ['Intake sessions', u.sessions],
+        ['Avg questions (completed)', u.avg_questions],
+        ['Avg minutes to complete', u.avg_minutes],
+        ['Texts sent / delivered / failed', `${u.sms.messages} / ${u.sms.delivered} / ${u.sms.failed}`],
+        ['SMS segments / cost (est.)', `${u.sms.segments} / ${money(u.sms.cost_cents)}`],
+        ['AI calls (invalid)', `${u.ai.calls} (${u.ai.invalid})`],
+        ['AI tokens in / out', `${u.ai.input_tokens} / ${u.ai.output_tokens}`],
+        ['AI cost (est.)', `$${u.ai.estimated_cost_usd}`],
+        ['Safety alerts (false positives)', `${u.alerts.total} (${u.alerts.false_positives})`],
+        ['Avg seconds to acknowledge an alert', u.alerts.avg_ack_seconds],
+      ]),
+      h('h3', {}, 'Sessions by status'),
+      u.byStatus.length ? h('ul', {}, u.byStatus.map((b) => h('li', {}, `${b.status.replace(/_/g, ' ')}: ${b.n}`))) : h('p', { class: 'muted' }, 'No sessions.')),
+    [{ label: 'Close', class: 'secondary' }]);
+  }
+
   async function main() {
-    const [practices, usage, health, grants] = await Promise.all([api('/practices'), api('/usage'), api('/health'), api('/break-glass')]);
+    const [practices, usage, health, grants, bill] = await Promise.all([api('/practices'), api('/usage'), api('/health'), api('/break-glass'), api('/billing')]);
     const pName = h('input', { type: 'text', id: 'np-name' });
     const pTz = h('input', { type: 'text', id: 'np-tz', value: 'America/New_York' });
     const pAdmin = h('input', { type: 'email', id: 'np-admin' });
@@ -101,6 +192,7 @@
             } catch (ex) { toast(ex.message, 6000); }
           } }, h('label', { for: 'np-name' }, 'Name'), pName, h('label', { for: 'np-tz' }, 'Timezone'), pTz, h('label', { for: 'np-admin' }, 'Admin email'), pAdmin,
           h('button', { type: 'submit' }, 'Create practice')), created),
+        billingSection(bill),
         h('div', { class: 'grid2' },
           h('section', { class: 'card' }, h('h2', {}, 'Health'),
             h('div', { class: 'kv' }, h('span', {}, 'Database'), h('strong', {}, health.database), h('span', {}, 'AI provider'), h('strong', {}, `${health.aiProvider} (${health.aiModel})`),
@@ -109,11 +201,7 @@
             h('h3', {}, 'Jobs'), h('ul', {}, health.jobs.map((j) => h('li', {}, `${j.name}: ${j.last_status} at ${fmt(j.last_run_at)}${j.last_error ? ` — ${j.last_error}` : ''}`))),
             h('h3', {}, 'Incidents (24h)'), health.incidents24h.length ? h('ul', {}, health.incidents24h.map((i) => h('li', {}, `${i.kind}: ${i.n}`))) : h('p', { class: 'muted' }, 'None'),
             health.deadLetters.length ? h('div', {}, h('h3', {}, 'Dead letters'), h('ul', {}, health.deadLetters.map((d) => h('li', { class: 'small' }, `${d.job}: ${d.error}`)))) : null),
-          h('section', { class: 'card' }, h('h2', {}, 'Usage'),
-            h('table', {}, h('thead', {}, h('tr', {}, ['Practice', 'Sessions 30d', 'Completed', 'Emergencies'].map((t) => h('th', {}, t)))),
-              h('tbody', {}, usage.perPractice.map((p) => h('tr', {}, h('td', {}, p.name), h('td', {}, String(p.sessions_30d)), h('td', {}, String(p.completed_30d)), h('td', {}, String(p.emergencies_30d)))))),
-            h('p', { class: 'small' }, `SMS (30d): ${usage.sms.messages} sent, ${usage.sms.failed} failed, $${(usage.sms.cost_cents / 100).toFixed(2)}`),
-            h('p', { class: 'small' }, `AI (7d): ${usage.ai.calls} calls, ${usage.ai.invalid} invalid, avg ${usage.ai.avg_latency_ms ?? '—'} ms, p95 ${usage.ai.p95_latency_ms ?? '—'} ms`))),
+          usageSummaryCard(usage)),
         h('section', { class: 'card stack' }, h('h2', {}, 'Break-glass access'),
           h('p', { class: 'small muted' }, 'Requires a reason, approval by a different platform administrator, and a time limit. Every read is audited.'),
           h('form', { class: 'stack', onsubmit: async (e) => {

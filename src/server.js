@@ -16,6 +16,7 @@ import webhookRouter from './routes/webhooks.js';
 import { startJobs, stopJobs } from './services/jobs.js';
 import { devOutbox } from './services/sms.js';
 import { escalationOutbox } from './services/notifications.js';
+import { billingWebhookRouter, devCheckoutRouter } from './routes/billing.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pub = path.join(here, '..', 'public');
@@ -57,6 +58,7 @@ export function createApp() {
 
   app.get('/healthz', (_req, res) => res.json({ ok: true }));
 
+  app.use('/webhooks/billing', billingWebhookRouter);
   app.use('/webhooks', webhookRouter);
   app.use('/api', express.json({ limit: '64kb' }), requireJson);
   app.use('/api/patient', patientRouter);
@@ -73,11 +75,12 @@ export function createApp() {
   app.get('/intake', patientPage);
 
   if (!config.isProd) {
+    app.use('/dev/billing-checkout', devCheckoutRouter);
     app.get('/dev/outbox', (_req, res) => res.json({ note: 'Development only — synthetic data. Disabled in production.', sms: devOutbox, escalations: escalationOutbox }));
   }
 
-  app.use('/assets', express.static(path.join(pub, 'assets'), { maxAge: '1h' }));
-  app.use('/css', express.static(path.join(pub, 'css'), { maxAge: '1h' }));
+  app.use('/assets', express.static(path.join(pub, 'assets'), { maxAge: 0 }));
+  app.use('/css', express.static(path.join(pub, 'css'), { maxAge: 0 }));
   app.use('/patient', express.static(path.join(pub, 'patient'), { index: false }));
   app.use('/staff', express.static(path.join(pub, 'staff')));
   app.use('/platform', express.static(path.join(pub, 'platform')));

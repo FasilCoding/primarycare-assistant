@@ -8,6 +8,8 @@ A multi-tenant web application. Front desk staff text a patient a secure link. T
 
 Requires Node.js 20.12 or newer (22 recommended).
 
+> On Windows, if PowerShell says "running scripts is disabled", use `npm.cmd` instead of `npm` (for example `npm.cmd start`), or run the scripts with `node` directly.
+
 ```powershell
 npm install
 npm run seed:demo   # synthetic demo practice + one user per role (development only)
@@ -41,7 +43,7 @@ Without `npm run seed:demo`, the server prints a one-time **bootstrap token**. U
 | Command | Purpose |
 |---|---|
 | `npm start` / `npm run dev` | Run the server (`dev` restarts on file changes) |
-| `npm test` | Unit tests plus end-to-end API tests on an in-memory database (36 tests) |
+| `npm test` | Unit tests plus end-to-end API tests on an in-memory database |
 | `npm run eval` | Golden-set evaluation: safety-rule recall, injection, duplicates, validation, redaction, provider validity (§8.11) |
 | `npm run seed:demo` | Synthetic demo data. Refuses to run in production. |
 | `npm run totp -- <email or base32 secret>` | Print a current MFA code (development helper) |
@@ -54,6 +56,17 @@ Everything is optional in development. See [.env.example](.env.example).
 - **AI:** with no Anthropic credentials, a deterministic offline **mock** provider is used, which suits demos and tests. To use Claude, run `ant auth login` or set `ANTHROPIC_API_KEY`, then set `AI_PROVIDER=anthropic`. The default model is `claude-opus-5-5` and the default effort is `low`, for latency. Production AI calls need a BAA and must use an approved HIPAA-eligible configuration (§8.10, §14.5).
 - **SMS:** the default `console` provider records messages at `/dev/outbox` and simulates delivery receipts. `SMS_PROVIDER=twilio` sends real texts and verifies webhook signatures at `/webhooks/sms/status` and `/webhooks/sms/inbound`. Inbound STOP, START and HELP are handled there.
 - **Secrets:** in production, `TOKEN_PEPPER` and `FIELD_ENCRYPTION_KEY` are required. In development they are generated into `./data/dev-secrets.json`, which is gitignored.
+
+## Subscriptions and billing
+
+- **Free trial:** every new practice starts on a free trial (30 days by default). Every staff role sees a banner with the days remaining. Practice admins also see a prompt to add a payment method.
+- **Automatic subscription:** when the trial ends, the practice moves to a monthly subscription on its own. With a card on file the status becomes **Subscribed**. Without one it becomes **Payment needed**, and the practice admin is prompted to add a card. Billing never blocks intakes or safety features; suspending a practice stays a manual platform-admin decision.
+- **Active patients:** a distinct patient who verified and started at least one intake in the current billing cycle. During the trial, the cycle is the trial period; after that, cycles are monthly from the trial end date. Usage is recorded as ids only (no PHI) and survives clinical data retention purges.
+- **Charges:** when each paid cycle closes, the practice is invoiced *base fee + price × active patients* and the saved card is charged. A declined payment shows up as a failed invoice. The practice admin can update the card (the failed invoice is then retried automatically) or click **Retry payment**.
+- **Platform admin** (`/platform/` → *Subscriptions and active patients*): per-practice status, trial days left, current cycle, active patients and estimated charge. The platform admin can **extend a practice's trial** (any time before its first paid cycle) and set the trial length and prices.
+- **Practice admin** (`/staff/` → *Practice admin* → *Subscription and billing*): status, cycle, active patients, estimated charge, payment method and invoices.
+- **Payment provider:** **Stripe**. Cards are entered only on Stripe's hosted Checkout page, so card data never reaches this server. Set `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`, and point a Stripe webhook at `/webhooks/billing/stripe` with the events `checkout.session.completed`, `invoice.paid` and `invoice.payment_failed`. Without Stripe keys in development, a **payment simulator** stands in for the card page and offers "a working test card" or "a card that will be declined"; no real card is used. In production, billing stays disabled until Stripe is configured.
+- **Placeholder prices:** the defaults ($2.00 per active patient, $0 base fee) are placeholders. Set real prices in the platform console.
 
 ## Architecture
 
@@ -68,7 +81,7 @@ src/
   db/              schema.sql (core / identity / clinical schemas, RLS), roles.sql, migrations
   auth/            password + TOTP MFA, server-side sessions, CSRF, RBAC
   routes/          patient, staff, clinical, admin, platform, webhooks
-  services/        sessions (state machine), intake, summaries, notifications, sms, jobs
+  services/        sessions (state machine), intake, summaries, notifications, sms, jobs, billing, payments
   safety/          deterministic red-flag rules + engine (versioned)
   ai/              prompts, JSON schemas, validation, question engine, summary, providers, fallback bank
   lib/             crypto, audit (hash chain), redaction, phone, rate limiting, http helpers
