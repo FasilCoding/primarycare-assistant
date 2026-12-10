@@ -3,7 +3,7 @@
 // but no summary, so a session is never left without one.
 import { tenant } from '../db/index.js';
 import { generateSummary } from '../ai/summary.js';
-import { redact } from '../lib/redact.js';
+import { deidentifyForAi } from '../lib/deid.js';
 import { encrypt } from '../lib/crypto.js';
 import { audit } from '../lib/audit.js';
 import { log } from '../lib/http.js';
@@ -11,28 +11,48 @@ import { notify } from './notifications.js';
 
 const inFlight = new Set();
 
-/** Load the latest-revision Q&A for a session (redacted for AI use). */
-export async function loadHistory(q, sessionId, { redactForAi = true } = {}) {
+/**
+ * Load the latest-revision Q&A for a session (raw, inside a transaction) plus the
+ * context needed to de-identify it. Call prepareForAi() outside the transaction
+ * before anything is sent to an AI provider.
+ */
+export async function loadHistory(q, sessionId) {
   const rows = await q(`select q.id as question_id, q.question_number as n, q.text as question, q.category, q.type,
                                r.id as response_id, r.response_value, r.additional_text, r.declined
                         from clinical.intake_questions q
                         join clinical.intake_responses r on r.question_id = q.id and r.is_current
                         where q.session_id = $1 order by q.question_number`, [sessionId]);
-  let knownNames = [];
-  if (redactForAi) {
-    const p = await q.one(`select p.name from identity.session_identity_links l join identity.patients p on p.id = l.patient_id
-                           where l.session_id = $1`, [sessionId]);
-    knownNames = p ? p.name.split(/\s+/) : [];
-  }
+  const p = await q.one(`select p.name from identity.session_identity_links l join identity.patients p on p.id = l.patient_id
+                         where l.session_id = $1`, [sessionId]);
+  const s = await q.one(`select s.started_at, s.created_at, pr.timezone from clinical.intake_sessions s
+                         join core.practices pr on pr.id = s.practice_id where s.id = $1`, [sessionId]);
+  const history = rows.map((r) => ({
+    n: r.n, questionId: r.question_id, responseId: r.response_id, question: r.question,
+    category: r.n === 1 ? 'reason_for_visit' : r.category, type: r.type,
+    answer: [r.response_value, r.additional_text].filter(Boolean).join(' — '), declined: r.declined,
+  }));
+  const deidCtx = { knownNames: p ? p.name.split(/\s+/) : [], referenceDate: s?.started_at || s?.created_at || new Date(), timezone: s?.timezone };
+  return { history, deidCtx };
+}
+
+/**
+ * De-identify answers for an AI call (outside any DB transaction: the NER call is network I/O).
+ * Returns { history, redactions } or { blocked: 'deid_unavailable' } when the required NER pass failed.
+ */
+export async function prepareForAi(history, deidCtx) {
   let redactions = 0;
-  const history = rows.map((r) => {
-    const raw = [r.response_value, r.additional_text].filter(Boolean).join(' — ');
-    const red = redactForAi ? redact(raw, { knownNames }) : { text: raw, count: 0 };
-    redactions += red.count;
-    return { n: r.n, questionId: r.question_id, responseId: r.response_id, question: r.question,
-      category: r.n === 1 ? 'reason_for_visit' : r.category, type: r.type, answer: red.text, declined: r.declined };
-  });
-  return { history, redactions };
+  try {
+    const out = [];
+    for (const h of history) {
+      const r = await deidentifyForAi(h.answer, deidCtx);
+      redactions += r.count;
+      out.push({ ...h, answer: r.text });
+    }
+    return { history: out, redactions };
+  } catch (e) {
+    log.warn('deid_unavailable', { message: String(e.message).slice(0, 160) });
+    return { blocked: 'deid_unavailable', history, redactions: 0 };
+  }
 }
 
 export async function persistInteractions(q, practiceId, sessionId, interactions) {
@@ -71,17 +91,21 @@ export async function runSummary(practiceId, sessionId, { regenerate = false, ac
     if (!s || s.questions_answered < 1) return null;
     const existing = await q.one(`select max(version) as v from clinical.clinical_summaries where session_id = $1`, [sessionId]);
     if (existing?.v && !regenerate) return null;
-    const { history } = await loadHistory(q, sessionId);
+    const { history, deidCtx } = await loadHistory(q, sessionId);
     const alerts = await q(`select id from clinical.safety_alerts where session_id = $1`, [sessionId]);
     await q(`update clinical.intake_sessions set summary_status = 'pending' where id = $1`, [sessionId]);
-    return { s, history, emergency: alerts.length > 0 || s.status === 'stopped_emergency' };
+    return { s, history, deidCtx, emergency: alerts.length > 0 || s.status === 'stopped_emergency' };
   });
   if (!prep) return null;
-  const { s, history, emergency } = prep;
+  const { s, emergency } = prep;
   const outcome = outcomeOf(s);
   const partial = outcome !== 'completed';
 
-  const result = await generateSummary({ sessionRef: `S-${sessionId.slice(0, 8)}`, outcome, partial, emergency, history, uncertainties: [] });
+  // AI sees only de-identified answers. If de-identification is unavailable, the
+  // template summary is built locally from the original answers (nothing leaves the server).
+  const ready = await prepareForAi(prep.history, prep.deidCtx);
+  const result = await generateSummary({ sessionRef: `S-${sessionId.slice(0, 8)}`, outcome, partial, emergency, history: ready.history,
+    uncertainties: [], aiBlocked: ready.blocked || null });
 
   return tenant(practiceId, async (q) => {
     await persistInteractions(q, practiceId, sessionId, result.interactions);

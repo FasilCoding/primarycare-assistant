@@ -55,6 +55,11 @@ export async function decideNext(ctx) {
     return { action: 'ask', question: fb, source: 'fallback', aiConcern: null, uncertainties: [] };
   };
 
+  if (ctx.aiBlocked) {
+    // De-identification unavailable: never send raw text; use the fallback bank.
+    return { decision: fallback(ctx.aiBlocked), interactions, incidents };
+  }
+
   if (ctx.injectionDetected) {
     // §8.7: log and continue with the fallback question.
     return { decision: fallback('prompt_injection_detected'), interactions, incidents };

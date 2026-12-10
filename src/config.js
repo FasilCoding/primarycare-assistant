@@ -65,8 +65,8 @@ export const config = {
     model: env.AI_MODEL || 'claude-opus-5-5',
     effort: env.AI_EFFORT || 'low',
     timeoutMs: int('AI_TIMEOUT_MS', 20000),
-    promptVersion: '2026-11-27.1',
-    summaryPromptVersion: '2026-11-27.1-summary',
+    promptVersion: '2026-12-09.1',
+    summaryPromptVersion: '2026-12-09.1-summary',
   },
 
   // SMS provider (§6.5). "console" logs to the dev outbox; "twilio" uses the REST API.
@@ -100,6 +100,15 @@ export const config = {
   jobs: {
     enabled: env.JOBS_ENABLED !== 'false' && !isTest,
     sweepSeconds: int('JOB_SWEEP_SECONDS', 15),
+  },
+
+  // De-identification before AI calls. Deterministic rules always run; a self-hosted
+  // NER model (e.g. Microsoft Presidio) is optional. See src/lib/deid.js and src/lib/ner.js.
+  deid: {
+    nerUrl: env.DEID_NER_URL || null,
+    nerRequired: env.DEID_NER_REQUIRED !== 'false',
+    nerTimeoutMs: int('DEID_NER_TIMEOUT_MS', 5000),
+    nerScoreThreshold: Number(env.DEID_NER_SCORE_THRESHOLD || 0.6),
   },
 
   // Billing (trial -> monthly subscription billed per active patient). "stripe" needs

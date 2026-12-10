@@ -9,7 +9,7 @@ import { detectInjection } from '../ai/validate.js';
 import { decideNext } from '../ai/engine.js';
 import { notify } from './notifications.js';
 import { TERMINAL, terminateInTx, expireSession } from './sessions.js';
-import { loadHistory, persistInteractions, scheduleSummary } from './summaries.js';
+import { loadHistory, prepareForAi, persistInteractions, scheduleSummary } from './summaries.js';
 import { recordUsage } from './billing.js';
 
 export const INITIAL_QUESTION = 'What brings you in today?';
@@ -324,23 +324,25 @@ export async function generateNext(practiceId, sessionId) {
     const pending = await q.one(`select 1 from clinical.intake_questions qq where qq.session_id = $1
                                  and not exists (select 1 from clinical.intake_responses r where r.question_id = qq.id and r.is_current)`, [sessionId]);
     if (pending || s.questions_answered < 1) return null;
-    const { history, redactions } = await loadHistory(q, sessionId);
-    if (redactions > 0 && !s.redaction_flag) await q(`update clinical.intake_sessions set redaction_flag = true where id = $1`, [sessionId]);
+    const { history, deidCtx } = await loadHistory(q, sessionId);
     const rawLatest = await q.one(`select r.response_value, r.additional_text from clinical.intake_responses r
                                    where r.session_id = $1 and r.is_current order by r.submitted_at desc limit 1`, [sessionId]);
-    return { version: s.version, questionsAnswered: s.questions_answered, history,
+    return { version: s.version, questionsAnswered: s.questions_answered, history, deidCtx, redactionFlag: s.redaction_flag,
       injection: detectInjection(`${rawLatest?.response_value || ''} ${rawLatest?.additional_text || ''}`) };
   });
   if (!prep) return;
 
+  // De-identify outside the transaction; the AI never sees raw answers.
+  const ready = await prepareForAi(prep.history, prep.deidCtx);
   const { decision, interactions, incidents } = await decideNext({
-    sessionRef: `S-${sessionId.slice(0, 8)}`, questionsAnswered: prep.questionsAnswered, history: prep.history,
-    injectionDetected: prep.injection,
+    sessionRef: `S-${sessionId.slice(0, 8)}`, questionsAnswered: prep.questionsAnswered, history: ready.history,
+    injectionDetected: prep.injection, aiBlocked: ready.blocked || null,
   });
 
   let scheduleSum = false;
   await tenant(practiceId, async (q) => {
     await persistInteractions(q, practiceId, sessionId, interactions);
+    if (ready.redactions > 0 && !prep.redactionFlag) await q(`update clinical.intake_sessions set redaction_flag = true where id = $1`, [sessionId]);
     for (const inc of incidents) {
       await q(`insert into core.ops_incidents (practice_id, kind, detail) values ($1,$2,$3)`,
         [practiceId, inc.kind, JSON.stringify({ ...inc.detail, session_ref: sessionId.slice(0, 8) })]);

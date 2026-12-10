@@ -1,0 +1,41 @@
+// Synthetic, labeled de-identification corpus (no real people). Reference visit date:
+// Wednesday 2026-03-11 in America/New_York. Each case lists strings that must NOT
+// survive (identifiers) and strings that MUST survive (clinical meaning).
+export const REF = { referenceDate: new Date('2026-03-11T15:00:00Z'), timezone: 'America/New_York', knownNames: ['Jordan', 'Testpatient'] };
+
+export const CORPUS = [
+  { text: 'My name is Jordan Testpatient and I have had a cough since March 3rd.',
+    remove: ['Jordan', 'Testpatient', 'March 3rd'], keep: ['cough', '8 days before the visit'] },
+  { text: 'The headache started on 2/28/2026 and gets worse at night.',
+    remove: ['2/28/2026'], keep: ['headache', '11 days before the visit', 'worse at night'] },
+  { text: 'Pain is 8/10, I took 1/2 tablet of ibuprofen.',
+    remove: [], keep: ['8/10', '1/2 tablet', 'ibuprofen'] },
+  { text: 'My husband Dave drove me here; my daughter Lily has the same rash.',
+    remove: ['Dave', 'Lily'], keep: ['husband', 'daughter', 'same rash'] },
+  { text: 'I teach at Lincoln Elementary School in Springfield and several kids have strep.',
+    remove: ['Lincoln', 'Springfield'], keep: ['[SCHOOL]', 'strep', 'kids'] },
+  { text: 'I work at Acme Widgets Inc on the night shift and hurt my back lifting boxes.',
+    remove: ['Acme', 'Widgets'], keep: ['night shift', 'hurt my back', 'lifting boxes'] },
+  { text: 'I am 92 years old and fell yesterday.', remove: ['92'], keep: ['90 or more years old', 'fell yesterday'] },
+  { text: "I'm 45 and have had diarrhea for 3 days.", remove: [], keep: ['45', 'diarrhea', '3 days'] },
+  { text: 'Call me at 312-482-1234 or email jordan.t@example.com if needed.', remove: ['312-482-1234', 'jordan.t@example.com'], keep: [] },
+  { text: 'I live at 1420 Oak Street Apt 3B, Chicago, IL 60614.', remove: ['1420 Oak Street', '60614', 'Chicago'], keep: [] },
+  { text: 'My MRN: 88812345 and member id ABC12345678.', remove: ['88812345', 'ABC12345678'], keep: [] },
+  { text: 'Dr. Patel at Mercy Hospital told me to follow up for my blood pressure.',
+    remove: ['Patel', 'Mercy'], keep: ['[HEALTHCARE FACILITY]', 'blood pressure', 'follow up'] },
+  { text: 'Symptoms began last Monday after I got back from Mexico.',
+    remove: ['last Monday'], keep: ['Mexico', '2 days before the visit'] },
+  { text: 'Since Christmas I have felt tired every afternoon.', remove: ['Christmas'], keep: ['tired', 'afternoon', 'months before the visit'] },
+  { text: 'I had surgery in 2019 and again in October.', remove: ['October'], keep: ['2019', 'surgery', '5 months before the visit'] },
+  { text: 'We moved to Ohio from Dayton last year.', remove: ['Dayton'], keep: ['Ohio', 'last year'] },
+  { text: 'My friend Sarah Johnson recommended this clinic.', remove: ['Sarah', 'Johnson'], keep: ['friend', 'recommended'] },
+  { text: 'I was born in 1931 and have trouble with balance.', remove: ['1931'], keep: ['balance', '90 or more years'] },
+  { text: 'Started on 3/1 with a fever of 101.', remove: ['3/1'], keep: ['fever of 101', '10 days before the visit'] },
+  { text: 'My kid goes to Washington High School and came home sick Friday.', remove: ['Washington High', 'Friday'], keep: ['[SCHOOL]', 'came home sick', '5 days before the visit'] },
+  { text: 'Visited my mom in Pine Bluff, Arkansas over the weekend.', remove: ['Pine Bluff'], keep: ['Arkansas', 'mom', 'weekend'] },
+  { text: 'Check my site www.jordanblog.example or @jordant99.', remove: ['jordanblog', 'jordant99'], keep: [] },
+  { text: 'My wife, Maria, noticed my speech was slurred this morning.', remove: ['Maria'], keep: ['wife', 'slurred', 'this morning'] },
+  { text: 'Back pain for two weeks, worse when sitting, no numbness.', remove: [], keep: ['Back pain for two weeks', 'worse when sitting', 'no numbness'] },
+  { text: 'I may have eaten something bad; it will pass I hope.', remove: [], keep: ['may have eaten', 'will pass', 'hope'] },
+  { text: 'Rash started 2026-03-09 after using a new soap.', remove: ['2026-03-09'], keep: ['Rash', '2 days before the visit', 'new soap'] },
+];

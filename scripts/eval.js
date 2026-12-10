@@ -12,6 +12,9 @@ const { decideNext } = await import('../src/ai/engine.js');
 const { generateSummary } = await import('../src/ai/summary.js');
 const { getProvider, setProvider, MockProvider } = await import('../src/ai/provider.js');
 const { redact } = await import('../src/lib/redact.js');
+const { deidentify } = await import('../src/lib/deid.js');
+const { CORPUS, REF } = await import('../test/fixtures/deid-corpus.js');
+const { HOLDOUT, CLEAN } = await import('../test/fixtures/deid-holdout.js');
 
 const live = process.argv.includes('--live');
 if (!live) setProvider(new MockProvider());
@@ -121,9 +124,23 @@ console.log(`Question validation: ${qOk}/${QUESTIONS.length}`);
 
 // Redaction
 const red = redact('Call me at 312-482-1234, email a@b.co, MRN: 12345678. Pain since Tuesday.');
-const redOk = !/312-482|a@b\.co|12345678/.test(red.text) && /Pain since Tuesday/.test(red.text);
+const redOk = !/312-482|a@b\.co|12345678/.test(red.text) && /Pain since \[/.test(red.text); // weekday becomes a relative time
 console.log(`Redaction: ${redOk ? 'ok' : 'FAILED'}`);
 if (!redOk) failures++;
+
+// De-identification (rules only; add a self-hosted NER model for more coverage)
+for (const [label, cases] of [['labeled corpus', CORPUS], ['held-out corpus', HOLDOUT]]) {
+  let ids = 0, caught = 0, keeps = 0, kept = 0;
+  for (const c of cases) {
+    const out = deidentify(c.text, REF).text;
+    for (const s of c.remove) { ids++; if (!out.includes(s)) caught++; else report.push(`  de-id leaked "${s}": ${out}`); }
+    for (const s of c.keep) { keeps++; if (out.includes(s)) kept++; else report.push(`  de-id lost "${s}": ${out}`); }
+  }
+  console.log(`De-identification (${label}): identifiers removed ${caught}/${ids} (${pct(caught, ids)}), clinical phrases kept ${kept}/${keeps}`);
+  if (caught < ids) failures++;
+}
+const overRedacted = CLEAN.filter((t) => deidentify(t, REF).text !== t).length;
+console.log(`De-identification: ordinary answers changed ${overRedacted}/${CLEAN.length}`);
 
 // Provider: questions and summary
 const provider = getProvider();

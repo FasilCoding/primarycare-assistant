@@ -277,3 +277,30 @@ test('MFA: wrong codes report attempts left, then the lockout is shown explicitl
   assert.equal(ok.status, 423);
   assert.match(ok.body.message, /locked/);
 });
+
+test('the AI provider only ever receives de-identified answers; clinicians see the original', async () => {
+  const sent = [];
+  const mock = new MockProvider();
+  setProvider({ name: 'spy', model: 'spy',
+    nextQuestion: async (m) => { sent.push(m); return mock.nextQuestion(m); },
+    summarize: async (m) => { sent.push(m); return mock.summarize(m); } });
+  const s = await createIntake(fdA, { name: 'Quinn Privacy' });
+  const p = await patientStart(s.token, s.last4);
+  let st = await state(p);
+  const original = 'Quinn here, cough since March 3rd, my wife Maria has it too, call 312-555-0142';
+  st = (await answerCurrent(p, st, { value: original })).body;
+  while (st.status === 'thinking') st = await state(p);
+  await p.post('/api/patient/end');
+  const d = await waitFor(async () => {
+    const x = (await nurseA.get(`/api/clinical/sessions/${s.sessionId}`)).body;
+    return x?.summary ? x : null;
+  });
+  assert.ok(sent.length >= 2, 'question and summary calls captured');
+  for (const m of sent) {
+    assert.ok(!/Quinn|Maria|March 3rd|312-555-0142/.test(m), `identifier reached the AI: ${m}`);
+  }
+  assert.ok(sent.some((m) => /\[PATIENT\]|\[NAME\]/.test(m) && /before the visit|day of the visit/.test(m)));
+  // clinicians still see exactly what the patient wrote
+  assert.equal(d.questionHistory[0].answers[0].value, original);
+  assert.equal(d.flags.redaction, true);
+});

@@ -57,6 +57,27 @@ Everything is optional in development. See [.env.example](.env.example).
 - **SMS:** the default `console` provider records messages at `/dev/outbox` and simulates delivery receipts. `SMS_PROVIDER=twilio` sends real texts and verifies webhook signatures at `/webhooks/sms/status` and `/webhooks/sms/inbound`. Inbound STOP, START and HELP are handled there.
 - **Secrets:** in production, `TOKEN_PEPPER` and `FIELD_ENCRYPTION_KEY` are required. In development they are generated into `./data/dev-secrets.json`, which is gitignored.
 
+## De-identification before AI calls
+
+The AI provider never receives what the patient typed as-is. Before every AI call the server rewrites each answer to remove HIPAA Safe Harbor identifiers while keeping the clinical meaning:
+
+| Patient wrote | Sent to the AI |
+|---|---|
+| "cough since March 3rd" | "cough since [8 days before the visit]" |
+| "I am 92 years old" | "90 or more years old" |
+| "my husband Dave drove me" | "my husband [NAME] drove me" |
+| "I teach at Lincoln Elementary School in Springfield" | "I teach at [SCHOOL] in [CITY]" |
+| phone, email, address, ZIP, record/member/policy numbers, URLs, social handles | [PHONE], [EMAIL], [ADDRESS], [ZIP CODE], [ID NUMBER], ... |
+
+States, countries, years and relative times ("3 days ago") are kept, since Safe Harbor allows them and they matter clinically. Clinicians always see the original answers; summaries mark that identifiers were removed before AI processing.
+
+- **Rules** ([src/lib/deid.js](src/lib/deid.js)) always run on this server. `npm run eval` reports how they do on the synthetic test sets in `test/fixtures/`. On a held-out set written separately from the rules, they caught 19 of 22 identifiers on first run. The misses were then fixed, so treat that set as seen.
+- **Optional NER model** ([src/lib/ner.js](src/lib/ner.js)) runs after the rules to catch names, brands and places that rules can't know, for example "drive for Uber". Run it on your own infrastructure so raw text never leaves it:
+  - **Microsoft Presidio** (MIT licence; built-in support, the easiest option). Run `docker run -d -p 5002:3000 mcr.microsoft.com/presidio-analyzer:latest` and set `DEID_NER_URL=http://localhost:5002`.
+  - **For clinical text**, configure Presidio with a transformer model trained for medical de-identification, such as `obi/deid_roberta_i2b2` or `StanfordAIMI/stanford-deidentifier-base` on Hugging Face (check each model's licence). Labels such as PATIENT, DOCTOR, HOSPITAL and CITY are already mapped.
+  - If the model is configured but unreachable, the AI call is **skipped** (`DEID_NER_REQUIRED=true`, the default). The fallback questions and template summary are used instead, so rules-only text is never sent.
+- **Limits:** no automated method catches every identifier in free text. This greatly reduces risk but is not a legal guarantee of HIPAA de-identification. To rely on it without a BAA with the AI provider, have the process assessed under HIPAA's Expert Determination method, and get advice from a healthcare privacy attorney. It does not change your company's own HIPAA obligations as a business associate of the practices.
+
 ## Subscriptions and billing
 
 - **Free trial:** every new practice starts on a free trial (30 days by default). Every staff role sees a banner with the days remaining. Practice admins also see a prompt to add a payment method.
@@ -84,7 +105,7 @@ src/
   services/        sessions (state machine), intake, summaries, notifications, sms, jobs, billing, payments
   safety/          deterministic red-flag rules + engine (versioned)
   ai/              prompts, JSON schemas, validation, question engine, summary, providers, fallback bank
-  lib/             crypto, audit (hash chain), redaction, phone, rate limiting, http helpers
+  lib/             crypto, audit (hash chain), de-identification (deid.js, ner.js), phone, rate limiting, http helpers
 scripts/           seed-demo, totp, eval
 test/              unit + integration tests (node:test)
 ```

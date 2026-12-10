@@ -37,6 +37,9 @@ const STATUS_NOTES = {
  */
 export async function generateSummary(ctx, { attempts = 3 } = {}) {
   const interactions = [];
+  if (ctx.aiBlocked) {
+    return { summary: templateSummary(ctx), isFallback: true, model: 'deterministic-template', promptVersion: 'template-v1', interactions };
+  }
   const refMap = new Map(ctx.history.map((h, i) => [`ans_${i + 1}`, h.responseId]));
   const history = ctx.history.map((h, i) => ({ ...h, answerRef: `ans_${i + 1}` }));
   const provider = getProvider();

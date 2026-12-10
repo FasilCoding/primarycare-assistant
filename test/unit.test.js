@@ -58,7 +58,8 @@ test('redaction: removes direct identifiers, keeps clinical content', () => {
   const r = redact('My name is Jordan Smith, call 312-482-1234 or jordan@example.com. I live at 12 Oak Street. Headache since Monday, age 45.',
     { knownNames: ['Jordan', 'Smith'] });
   assert.ok(!/Jordan|Smith|312-482|example\.com|Oak Street/.test(r.text), r.text);
-  assert.match(r.text, /Headache since Monday, age 45/);
+  assert.match(r.text, /Headache since \[(?:\d+ days? before|the day of) the visit\]/); // dates become relative
+  assert.match(r.text, /age 45/);
   assert.ok(r.count >= 4);
   // known names are case-sensitive capitalized only: "may" the verb is kept
   assert.match(redact('It may hurt', { knownNames: ['May'] }).text, /may hurt/);
