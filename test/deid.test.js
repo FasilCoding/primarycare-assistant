@@ -100,9 +100,12 @@ test('when de-identification is blocked, no AI call is made (fallback question /
   let calls = 0;
   setProvider({ name: 'spy', model: 'spy', nextQuestion: async () => { calls++; return { raw: '{}' }; }, summarize: async () => { calls++; return { raw: '{}' }; } });
   const history = [{ n: 1, responseId: 'r1', question: 'What brings you in today?', category: 'reason_for_visit', answer: 'Cough', declined: false }];
-  const q = await decideNext({ sessionRef: 's', questionsAnswered: 1, history, aiBlocked: 'deid_unavailable' });
-  assert.equal(q.decision.source, 'fallback');
+  let q = await decideNext({ sessionRef: 's', questionsAnswered: 1, history, aiBlocked: 'deid_unavailable' });
+  assert.equal(q.decision.source, 'fixed'); // the details screen needs no AI
   assert.equal(q.incidents[0].kind, 'deid_unavailable');
+  history.push({ n: 2, responseId: 'r2', question: 'A few quick details about this problem', category: 'details', answer: 'Started: Today; Severity: Mild; How often: All the time', declined: false });
+  q = await decideNext({ sessionRef: 's', questionsAnswered: 2, history, aiBlocked: 'deid_unavailable' });
+  assert.equal(q.decision.source, 'fallback');
   const s = await generateSummary({ sessionRef: 's', outcome: 'completed', partial: false, emergency: false, history, aiBlocked: 'deid_unavailable' });
   assert.equal(s.isFallback, true);
   assert.equal(calls, 0);

@@ -68,6 +68,31 @@ export function evaluate(items) {
   return urgent;
 }
 
+/** Every rule that matches (one per rule), life-threatening first. */
+export function evaluateAll(items) {
+  const all = items.map((i) => i.text || '').join(' \n ');
+  const hits = [];
+  for (const rule of compiled) {
+    const hitItem = items.find((i) => findPositive(rule.anyRe, i.text || ''));
+    if (!hitItem) continue;
+    if (rule.withRe && !findPositive(rule.withRe, all)) continue;
+    hits.push({ ruleId: rule.id, category: rule.category, code: rule.code, severity: INSTRUCTIONS[rule.code].severity,
+      responseId: hitItem.responseId, ruleVersion: SAFETY_RULE_VERSION });
+  }
+  return hits.sort((a, b) => (a.severity === 'life_threatening' ? 0 : 1) - (b.severity === 'life_threatening' ? 0 : 1));
+}
+
+// Safeguarding disclosures always end the questionnaire so staff can speak with the patient privately.
+const ALWAYS_STOP = new Set(['self_harm', 'abuse', 'danger_others']);
+
+/**
+ * Life-threatening signs and safeguarding disclosures stop the intake. Other urgent medical signs
+ * (for example chest pain without associated symptoms) alert staff and show a warning, and the intake continues.
+ */
+export function stopsIntake(hit) {
+  return hit.severity === 'life_threatening' || ALWAYS_STOP.has(hit.category);
+}
+
 export function instructionFor(code) {
   return INSTRUCTIONS[code] || INSTRUCTIONS.IMMEDIATE_DANGER_911;
 }

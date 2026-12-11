@@ -419,7 +419,7 @@ create table if not exists clinical.intake_questions (
   session_id uuid not null references clinical.intake_sessions(id) on delete cascade,
   question_number int not null check (question_number between 1 and 10),
   text text not null,
-  type text not null check (type in ('free_text','multiple_choice')),
+  type text not null check (type in ('free_text','multiple_choice','details')),
   options jsonb not null default '[]'::jsonb check (jsonb_typeof(options) = 'array' and jsonb_array_length(options) <= 7),
   allow_other_text boolean not null default false,
   other_text_required boolean not null default false,
@@ -451,6 +451,10 @@ create index if not exists responses_session_idx on clinical.intake_responses (s
 -- Multi-select multiple-choice questions ("choose all that apply").
 alter table clinical.intake_questions add column if not exists multi_select boolean not null default false;
 alter table clinical.intake_responses add column if not exists selected_options jsonb;
+-- Fixed "details" screen (several single-choice parts on one screen).
+alter table clinical.intake_questions drop constraint if exists intake_questions_type_check;
+alter table clinical.intake_questions add constraint intake_questions_type_check
+  check (type in ('free_text','multiple_choice','details'));
 
 create table if not exists clinical.clinical_summaries (
   id uuid primary key default gen_random_uuid(),

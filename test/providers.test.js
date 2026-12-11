@@ -34,7 +34,8 @@ const geminiOk = (text, finishReason = 'STOP') => ({ body: {
   modelVersion: 'test-gemini-model-2026', usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 30 },
   candidates: [{ finishReason, content: { role: 'model', parts: [{ text: 'thinking…', thought: true }, { text }] } }] } });
 
-const hist = [{ n: 1, question: 'What brings you in today?', category: 'reason_for_visit', answer: 'Headache for [3 days before the visit]', declined: false }];
+const hist = [{ n: 1, question: 'What brings you in today?', category: 'reason_for_visit', answer: 'Headache for [3 days before the visit]', declined: false },
+  { n: 2, question: 'A few quick details about this problem', category: 'details', answer: 'Started: 1-3 days ago; Severity: Moderate; How often: All the time', declined: false }];
 
 test('openai: request shape (auth, strict json_schema, system + user) and parsed result', async () => {
   const f = fakeFetch([openaiOk(JSON.stringify(QUESTION))]);
@@ -121,17 +122,17 @@ test('toGeminiSchema keeps structure, enums and anyOf', () => {
 
 test('engine works end to end with OpenAI and Gemini adapters (and falls back on outage)', async () => {
   setProvider(new OpenAIProvider({ apiKey: 'k', model: 'm', fetchImpl: fakeFetch([openaiOk(JSON.stringify(QUESTION))]) }));
-  let r = await decideNext({ sessionRef: 's', questionsAnswered: 1, history: hist });
+  let r = await decideNext({ sessionRef: 's', questionsAnswered: 2, history: hist });
   assert.equal(r.decision.source, 'ai');
   assert.equal(r.decision.question.text, QUESTION.question.text);
   assert.equal(r.interactions[0].model, 'test-openai-model-2026');
 
   setProvider(new GeminiProvider({ apiKey: 'k', model: 'm', fetchImpl: fakeFetch([geminiOk(JSON.stringify(QUESTION))]) }));
-  r = await decideNext({ sessionRef: 's', questionsAnswered: 1, history: hist });
+  r = await decideNext({ sessionRef: 's', questionsAnswered: 2, history: hist });
   assert.equal(r.decision.source, 'ai');
 
   setProvider(new GeminiProvider({ apiKey: 'k', model: 'm', fetchImpl: fakeFetch([{ status: 500, body: 'down' }]) }));
-  r = await decideNext({ sessionRef: 's', questionsAnswered: 1, history: hist });
+  r = await decideNext({ sessionRef: 's', questionsAnswered: 2, history: hist });
   assert.equal(r.decision.source, 'fallback');
 
   setProvider(new OpenAIProvider({ apiKey: 'k', model: 'm', fetchImpl: fakeFetch([{ status: 500, body: 'down' }]) }));

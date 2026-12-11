@@ -92,21 +92,27 @@ export async function runSummary(practiceId, sessionId, { regenerate = false, ac
     const existing = await q.one(`select max(version) as v from clinical.clinical_summaries where session_id = $1`, [sessionId]);
     if (existing?.v && !regenerate) return null;
     const { history, deidCtx } = await loadHistory(q, sessionId);
-    const alerts = await q(`select id from clinical.safety_alerts where session_id = $1`, [sessionId]);
+    const alerts = await q(`select severity from clinical.safety_alerts where session_id = $1`, [sessionId]);
     await q(`update clinical.intake_sessions set summary_status = 'pending' where id = $1`, [sessionId]);
-    return { s, history, deidCtx, emergency: alerts.length > 0 || s.status === 'stopped_emergency' };
+    const emergency = s.status === 'stopped_emergency' || alerts.some((a) => a.severity === 'life_threatening');
+    return { s, history, deidCtx, emergency, urgentWarning: !emergency && alerts.length > 0 };
   });
   if (!prep) return null;
-  const { s, emergency } = prep;
+  const { s, emergency, urgentWarning } = prep;
   const outcome = outcomeOf(s);
   const partial = outcome !== 'completed';
 
   // AI sees only de-identified answers. If de-identification is unavailable, the
   // template summary is built locally from the original answers (nothing leaves the server).
   const ready = await prepareForAi(prep.history, prep.deidCtx);
-  const result = await generateSummary({ sessionRef: `S-${sessionId.slice(0, 8)}`, outcome, partial, emergency, history: ready.history,
+  const result = await generateSummary({ sessionRef: `S-${sessionId.slice(0, 8)}`, outcome, partial, emergency, urgentWarning, history: ready.history,
     uncertainties: [], aiBlocked: ready.blocked || null });
 
+  if (result.isFallback) {
+    // No patient data in the log: only why each attempt failed.
+    log.warn('summary_fallback', { session_ref: sessionId.slice(0, 8), reason: ready.blocked || 'ai_failed',
+      attempts: result.interactions.map((i) => [i.validationStatus, ...(i.errors || [])].join(':')) });
+  }
   return tenant(practiceId, async (q) => {
     await persistInteractions(q, practiceId, sessionId, result.interactions);
     const v = await q.one(`select coalesce(max(version), 0) + 1 as v from clinical.clinical_summaries where session_id = $1`, [sessionId]);

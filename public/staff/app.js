@@ -3,7 +3,7 @@
 // UI here is convenience only (§3.2).
 (() => {
   'use strict';
-  const { h, makeApi, toast, fmt, time, svgNode, dialog, confirmDialog, beep, phoneMask, usPhoneProblem } = window.UI;
+  const { h, makeApi, toast, fmt, time, svgNode, dialog, confirmDialog, beep, phoneMask, usPhoneProblem, patientNameProblem } = window.UI;
   const root = document.getElementById('root');
   let me = null;
   let csrf = null;
@@ -305,7 +305,20 @@
   }
 
   function newPatientForm(settings, onCreated) {
-    const name = h('input', { type: 'text', id: 'pname', maxlength: '100', autocomplete: 'off' });
+    const name = h('input', { type: 'text', id: 'pname', maxlength: '100', autocomplete: 'off', 'aria-describedby': 'pname-msg',
+      placeholder: 'First and last name' });
+    const nameMsg = h('p', { class: 'hint error-text hidden', id: 'pname-msg', role: 'status' });
+    // Show the problem once the field is left (or on submit); clear it as soon as it is fixed.
+    const checkName = (final) => {
+      const problem = patientNameProblem(name.value);
+      const show = !!problem && (final || !nameMsg.classList.contains('hidden'));
+      nameMsg.textContent = problem || '';
+      nameMsg.classList.toggle('hidden', !show);
+      name.setAttribute('aria-invalid', show ? 'true' : 'false');
+      return !problem;
+    };
+    name.addEventListener('input', () => checkName(false));
+    name.addEventListener('blur', () => { if (name.value.trim()) checkName(true); });
     const phone = phoneMask(h('input', { type: 'tel', id: 'pphone', autocomplete: 'off', placeholder: '(555) 123-4567' }));
     const readback = h('span', { class: 'mono' });
     const rb = h('input', { type: 'checkbox', id: 'readback' });
@@ -333,6 +346,7 @@
     rb.addEventListener('change', () => { if (rb.checked) rbMsg.classList.add('hidden'); });
     const submit = async (override = false) => {
       err.classList.add('hidden');
+      if (!checkName(true)) { name.focus(); return; }
       if (!checkPhone(true)) { phone.focus(); return; }
       try {
         const out = await api('/staff/sessions', { method: 'POST', body: { name: name.value, phone: phone.value, smsConsent: consent.checked,
@@ -342,6 +356,7 @@
         else toast('Intake link sent.');
         name.value = ''; phone.value = ''; phone.dataset.prev = ''; readback.textContent = ''; rb.checked = false; consent.checked = false; dob.value = '';
         phoneMsg.classList.add('hidden'); rbMsg.classList.add('hidden'); phone.setAttribute('aria-invalid', 'false');
+        nameMsg.classList.add('hidden'); name.setAttribute('aria-invalid', 'false');
         onCreated();
       } catch (e) {
         if (e.status === 409 && e.data?.error === 'duplicate_active_session') {
@@ -353,7 +368,7 @@
     };
     return h('form', { class: 'card', onsubmit: (e) => { e.preventDefault(); submit(false); } },
       h('h2', {}, 'New Patient Intake'),
-      h('div', { class: 'field' }, h('label', { for: 'pname' }, 'Patient full name'), name),
+      h('div', { class: 'field' }, h('label', { for: 'pname' }, 'Patient full name'), name, nameMsg),
       h('div', { class: 'field' }, h('label', { for: 'pphone' }, 'Mobile phone number (US)'), phone, phoneMsg),
       h('div', { class: 'field' }, h('p', { class: 'hint' }, 'Read back to patient: ', readback),
         h('label', { class: 'check', for: 'readback' }, rb, h('span', {}, 'I read the number back and the patient confirmed it.')), rbMsg),
@@ -458,7 +473,6 @@
         h('p', { class: 'small muted' }, `Created ${fmt(d.createdAt)} · Questions answered ${d.questionsAnswered} of up to ${d.maximumQuestions}`,
           d.calledIn ? ` · Called in ${fmt(d.calledIn.at)} by ${d.calledIn.role}` : '', d.endedAt ? ` · Ended ${fmt(d.endedAt)}` : ''),
         ...alertsEl,
-        h('div', { class: 'notice warn' }, h('strong', {}, 'Not collected by this intake: age/sex, medications, allergies.'), h('span', {}, 'Confirm these verbally during the visit.')),
         shown?.partial ? h('div', { class: 'notice warn' }, h('strong', {}, 'Partial history — intake ended before completion.')) : null,
         shown?.fallback ? h('div', { class: 'notice warn' }, h('strong', {}, 'Template summary (AI summary unavailable). Review the original answers.')) : null,
         d.flags.redaction ? h('div', { class: 'notice info' }, 'Identifiers were removed from some answers before AI processing; check the original answers for meaning.') : null,
@@ -469,13 +483,16 @@
           h('div', { class: 'row' }, h('h2', {}, `Clinical summary v${shown.version}`), !isLatest ? h('span', { class: 'badge neutral' }, 'Older version') : null,
             h('span', { class: `badge ${shown.reviewStatus === 'reviewed' ? 'ok' : shown.reviewStatus === 'follow_up_required' ? 'warn' : 'info'}` }, shown.reviewStatus.replace(/_/g, ' '))),
           h('div', { class: 'ai-block' }, h('div', { class: 'ai-label' }, shown.fallback ? 'Automated template summary (no AI) — clinician review required' : 'AI-generated — clinician review required'),
+            sm.narrative ? h('p', { class: 'narrative' }, sm.narrative) : null,
+            h('details', { class: 'summary-details' },
+              h('summary', {}, 'Show details'),
             h('dl', { class: 'summary-grid' },
               ...[['Chief complaint', sm.chief_complaint], ['Symptom description', sm.symptom_description], ['Onset', sm.onset], ['Duration', sm.duration],
-                ['Severity', sm.severity], ['Location', sm.location], ['Associated symptoms', sm.associated_symptoms], ['Positive findings', sm.positive_findings],
+                ['Severity', sm.severity], ['Location', sm.location], ['Associated symptoms', sm.associated_symptoms],
+                ...(sm.modifying_factors ? [['Better or worse with', sm.modifying_factors]] : []), ['Positive findings', sm.positive_findings],
                 ['Negative findings', sm.negative_findings], ['Relevant history', sm.relevant_history], ['Prior actions', sm.prior_actions],
-                ['Functional impact', sm.functional_impact]].flatMap(([k, x]) => [h('dt', {}, k), h('dd', {}, v(x))]))),
-          h('div', { class: 'notice warn' }, h('strong', {}, 'Missing information'), v(sm.missing_information)),
-          h('div', { class: 'notice warn' }, h('strong', {}, 'Uncertainties'), v(sm.uncertainties)),
+                ['Functional impact', sm.functional_impact]].flatMap(([k, x]) => [h('dt', {}, k), h('dd', {}, v(x))])))),
+          sm.uncertainties?.length ? h('div', { class: 'notice warn' }, h('strong', {}, 'Uncertainties'), v(sm.uncertainties)) : null,
           h('div', { class: `notice ${d.alerts.length ? 'danger' : 'info'}` }, h('strong', {}, 'Safety screening'), sm.safety_screening),
           h('div', { class: 'ai-block' }, h('div', { class: 'ai-label' }, shown.fallback ? 'Suggested discussion points — automated, not diagnoses' : 'Suggested discussion points — AI suggestions, not diagnoses'), v(sm.suggested_discussion_points)),
           h('p', { class: 'small muted' }, `Generated ${fmt(shown.generatedAt)} · ${shown.aiModel} · prompt ${shown.promptVersion}`,

@@ -1,6 +1,25 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "intake", "runtimeExecutable": "npm", "runtimeArgs": ["start"], "port": 3000 }
+    {
+      "name": "intake",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "intake-scratch",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "src/server.js"
+      ],
+      "port": 3002,
+      "env": {
+        "PORT": "3002",
+        "PGLITE_DIR": "C:/Users/fasil/AppData/Local/Temp/claude/s/811325734790/scratchpad/pglite-test"
+      }
+    }
   ]
 }

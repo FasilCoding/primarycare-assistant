@@ -1,5 +1,6 @@
 // Session lifecycle, state machine and staff-side session operations
 // (§5, §6, §9, §16). All transitions are validated server-side and audited.
+import { cleanName, patientNameProblem } from '../lib/names.js';
 import QRCode from 'qrcode';
 import { tenant } from '../db/index.js';
 import { config } from '../config.js';
@@ -51,8 +52,9 @@ async function issueToken(q, practiceId, sessionId, expiresAt, actor) {
 
 /** Register a patient and create an intake session (§5.1, §4 steps 2-4). */
 export async function createSession(staff, input) {
-  const name = String(input.name || '').trim().replace(/\s+/g, ' ');
-  if (name.length < 1 || name.length > 100) throw badRequest('validation_error', 'Patient full name must be 1-100 characters.');
+  const name = cleanName(input.name);
+  const nameProblem = patientNameProblem(name);
+  if (nameProblem) throw badRequest('invalid_name', nameProblem);
   const phone = normalizeUsPhone(String(input.phone || ''));
   if (!phone) throw badRequest('invalid_phone', 'Enter a valid US mobile number.');
   if (input.smsConsent !== true) throw badRequest('consent_required', 'SMS consent is required before sending the link.');

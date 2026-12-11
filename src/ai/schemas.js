@@ -7,8 +7,8 @@
 import Ajv from 'ajv';
 
 export const CATEGORIES = ['onset', 'duration', 'severity', 'location', 'frequency', 'progression',
-  'associated_symptoms', 'prior_episodes', 'relevant_history', 'prior_actions', 'functional_impact',
-  'red_flag_followup'];
+  'associated_symptoms', 'modifying_factors', 'prior_episodes', 'prior_actions', 'functional_impact',
+  'red_flag_followup', 'clarification'];
 
 const questionWire = {
   type: 'object',
@@ -28,13 +28,15 @@ const questionWire = {
 export const AI_QUESTION_WIRE = {
   type: 'object',
   additionalProperties: false,
-  required: ['action', 'complaint_type', 'question', 'covered_categories', 'sufficient_information', 'safety', 'uncertainties'],
+  required: ['action', 'complaint_type', 'question', 'covered_categories', 'sufficient_information', 'open_questions', 'safety', 'uncertainties'],
   properties: {
     action: { type: 'string', enum: ['ask', 'complete'] },
     complaint_type: { type: 'string', enum: ['clinical', 'administrative'] },
     question: { anyOf: [questionWire, { type: 'null' }] },
     covered_categories: { type: 'array', items: { type: 'string', enum: CATEGORIES } },
     sufficient_information: { type: 'boolean' },
+    // Points still unclear that the patient could answer in one simple question.
+    open_questions: { type: 'array', items: { type: 'string' } },
     safety: {
       type: 'object', additionalProperties: false, required: ['warning_detected', 'concern'],
       properties: { warning_detected: { type: 'boolean' }, concern: { anyOf: [{ type: 'string' }, { type: 'null' }] } },
@@ -56,10 +58,12 @@ const questionStrict = {
 
 export const AI_QUESTION_STRICT = {
   ...AI_QUESTION_WIRE,
+  required: AI_QUESTION_WIRE.required.filter((k) => k !== 'open_questions'),
   properties: {
     ...AI_QUESTION_WIRE.properties,
     question: { anyOf: [questionStrict, { type: 'null' }] },
     uncertainties: { type: 'array', items: { type: 'string', maxLength: 300 }, maxItems: 10 },
+    open_questions: { type: 'array', items: { type: 'string', maxLength: 300 }, maxItems: 10 },
   },
 };
 
@@ -67,15 +71,16 @@ export const AI_QUESTION_STRICT = {
 const strArr = { type: 'array', items: { type: 'string' } };
 const nullableStr = { anyOf: [{ type: 'string' }, { type: 'null' }] };
 
-export const SUMMARY_FIELDS = ['chief_complaint', 'symptom_description', 'onset', 'duration', 'severity', 'location',
-  'associated_symptoms', 'positive_findings', 'negative_findings', 'relevant_history', 'prior_actions',
-  'functional_impact', 'missing_information', 'uncertainties', 'suggested_discussion_points', 'provenance'];
+export const SUMMARY_FIELDS = ['narrative', 'chief_complaint', 'symptom_description', 'onset', 'duration', 'severity', 'location',
+  'associated_symptoms', 'modifying_factors', 'positive_findings', 'negative_findings', 'relevant_history', 'prior_actions',
+  'functional_impact', 'uncertainties', 'suggested_discussion_points', 'provenance'];
 
 export const AI_SUMMARY_WIRE = {
   type: 'object',
   additionalProperties: false,
   required: SUMMARY_FIELDS,
   properties: {
+    narrative: { type: 'string' },
     chief_complaint: nullableStr,
     symptom_description: nullableStr,
     onset: nullableStr,
@@ -83,12 +88,12 @@ export const AI_SUMMARY_WIRE = {
     severity: nullableStr,
     location: nullableStr,
     associated_symptoms: strArr,
+    modifying_factors: strArr,
     positive_findings: strArr,
     negative_findings: strArr,
     relevant_history: strArr,
     prior_actions: strArr,
     functional_impact: nullableStr,
-    missing_information: strArr,
     uncertainties: strArr,
     suggested_discussion_points: strArr,
     provenance: {
@@ -108,6 +113,7 @@ export const CLINICAL_SUMMARY_SCHEMA = {
   required: [...SUMMARY_FIELDS, 'partial', 'safety_screening'],
   properties: {
     ...AI_SUMMARY_WIRE.properties,
+    narrative: { type: 'string', minLength: 1, maxLength: 1200 },
     partial: { type: 'boolean' },
     safety_screening: { type: 'string', minLength: 1 },
   },

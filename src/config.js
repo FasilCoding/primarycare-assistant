@@ -76,8 +76,10 @@ export const config = {
       baseUrl: env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta' },
     effort: env.AI_EFFORT || 'low',
     timeoutMs: int('AI_TIMEOUT_MS', 20000),
-    promptVersion: '2026-12-11.1',
-    summaryPromptVersion: '2026-12-11.1-summary',
+    // Pause before retrying a failed summary call (busy providers recover in seconds). 0 in tests.
+    summaryRetryDelayMs: int('AI_SUMMARY_RETRY_DELAY_MS', env.NODE_ENV === 'test' ? 0 : 4000),
+    promptVersion: '2026-12-11.3',
+    summaryPromptVersion: '2026-12-11.5-summary',
   },
 
   // SMS provider (§6.5). "console" logs to the dev outbox; "twilio" uses the REST API.

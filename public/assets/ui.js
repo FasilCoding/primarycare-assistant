@@ -167,5 +167,18 @@ window.UI = (() => {
     } catch { /* audio unavailable */ }
   }
 
-  return { h, makeApi, toast, fmt, time, svgNode, dialog, confirmDialog, beep, formatUsPhone, phoneMask, usPhoneProblem };
+  /** Mirrors patientNameProblem in src/lib/names.js: first and last name required. Returns a message or null. */
+  function patientNameProblem(input) {
+    const name = String(input == null ? '' : input).trim().replace(/\s+/g, ' ');
+    const letters = (p) => (p.match(/\p{L}/gu) || []).length;
+    if (!name) return "Enter the patient's full name.";
+    if (name.length > 100) return 'The name must be 100 characters or fewer.';
+    if (!/^[\p{L}\p{M}' ’.-]+$/u.test(name)) return 'Names can contain only letters, spaces, hyphens, apostrophes and periods.';
+    const parts = name.split(' ').filter((p) => letters(p) > 0);
+    if (parts.length < 2) return "Enter the patient's first and last name.";
+    if (letters(parts[0]) < 2 || letters(parts[parts.length - 1]) < 2) return 'Enter the full first and last name, not initials.';
+    return null;
+  }
+
+  return { h, makeApi, toast, fmt, time, svgNode, dialog, confirmDialog, beep, formatUsPhone, phoneMask, usPhoneProblem, patientNameProblem };
 })();

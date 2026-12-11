@@ -70,6 +70,8 @@ const MOCK_PLAN = [
   { category: 'location', text: 'Where exactly do you feel your {topic}?', type: 'free_text', options: [] },
   { category: 'associated_symptoms', text: 'Which of these other symptoms have you had with your {topic}?', type: 'multiple_choice',
     options: ['Fever', 'Nausea', 'Tiredness', 'Dizziness', 'None of these', 'Other', 'Not sure'] },
+  { category: 'modifying_factors', text: 'What, if anything, makes your {topic} worse?', type: 'multiple_choice',
+    options: ['Moving or being active', 'Eating', 'Lying down', 'Nothing I have noticed', 'Other', 'Not sure'] },
   { category: 'progression', text: 'Since it began, has your {topic} been getting better, worse, or staying the same?', type: 'multiple_choice',
     options: ['Better', 'Worse', 'About the same', 'Comes and goes', 'Not sure'] },
   { category: 'prior_actions', text: 'What have you tried so far for your {topic}?', type: 'multiple_choice',
@@ -98,7 +100,7 @@ class MockProvider {
 
   async nextQuestion(userMessage) {
     const answered = Number(/Questions answered so far[^:]*: (\d+)/.exec(userMessage)?.[1] || 1);
-    const covered = new Set([...userMessage.matchAll(/^Q\d+ \[([a-z_]+)\]/gm)].map((m) => m[1]));
+    const covered = new Set([...userMessage.matchAll(/^Q\d+ \[([a-z_, ]+)\]/gm)].flatMap((m) => m[1].split(', ')));
     const complaint = /^A1: (.*)$/m.exec(userMessage)?.[1] || '';
     const administrative = /\b(?:form|paperwork|note for work|refill|physical form|letter)\b/i.test(complaint)
       && !/\b(?:pain|hurt|sick|fever|cough|ache)\b/i.test(complaint);
@@ -108,37 +110,45 @@ class MockProvider {
     const done = !mustAsk && (administrative || followUps >= 5 || !next);
     const out = done
       ? { action: 'complete', complaint_type: administrative ? 'administrative' : 'clinical', question: null,
-        covered_categories: [...covered].filter((c) => c !== 'reason_for_visit'), sufficient_information: true,
+        covered_categories: [...covered].filter((c) => c !== 'reason_for_visit'), sufficient_information: true, open_questions: [],
         safety: { warning_detected: false, concern: null }, uncertainties: [] }
       : { action: 'ask', complaint_type: 'clinical',
         question: { text: next.text.replace('{topic}', topicOf(complaint)), type: next.type, options: next.options,
-          multi_select: ['associated_symptoms', 'prior_actions'].includes(next.category),
+          multi_select: ['associated_symptoms', 'modifying_factors', 'prior_actions'].includes(next.category),
           allow_other_text: next.type === 'multiple_choice', other_text_required: next.options.includes('Other'), category: next.category },
-        covered_categories: [...covered].filter((c) => c !== 'reason_for_visit'), sufficient_information: false,
+        covered_categories: [...covered].filter((c) => c !== 'reason_for_visit'), sufficient_information: false, open_questions: [],
         safety: { warning_detected: false, concern: null }, uncertainties: [] };
     return { raw: JSON.stringify(out), usage: { input_tokens: 0, output_tokens: 0 }, model: this.model };
   }
 
   async summarize(userMessage) {
     // Build a grounded summary straight from the answers (no inference).
-    const rows = [...userMessage.matchAll(/^\[(ans_\d+)\] Q(\d+) \(([a-z_]+)\): (.*)\n\[\1\] Answer: (.*)$/gm)]
+    const rows = [...userMessage.matchAll(/^\[(ans_\d+)\] Q(\d+) \(([a-z_, ]+)\): (.*)\n\[\1\] Answer: (.*)$/gm)]
       .map((m) => ({ ref: m[1], category: m[3], question: m[4], answer: m[5] }));
     const byCat = (c) => rows.find((r) => r.category === c);
-    const val = (c) => { const r = byCat(c); return r && !r.answer.startsWith('(Prefer') ? r.answer : null; };
+    const detail = (c) => {
+      const d = rows.find((r) => r.category.includes('onset') && r.category.includes('severity'));
+      const short = { onset: 'Started', severity: 'Severity', frequency: 'How often' }[c];
+      const m = d && short && new RegExp(`(?:^|; )${short}: ([^;]+)`).exec(d.answer);
+      return m && !/^not sure$/i.test(m[1]) ? m[1] : null;
+    };
+    const val = (c) => { const r = byCat(c); return r && !r.answer.startsWith('(Prefer') ? r.answer : detail(c); };
     const first = rows[0];
     const prov = rows.map((r) => ({ field: r.category === 'reason_for_visit' ? 'chief_complaint' : r.category, answer_ids: [r.ref] }));
     const assoc = val('associated_symptoms');
     const out = {
+      narrative: '', // left empty: the backend composes one from the fields
       chief_complaint: first ? `Patient reports: ${first.answer}` : null,
       symptom_description: first ? first.answer : null,
       onset: val('onset'), duration: val('duration'), severity: val('severity'), location: val('location'),
       associated_symptoms: assoc && !/none/i.test(assoc) ? [assoc] : [],
       positive_findings: assoc && !/none/i.test(assoc) ? [assoc] : [],
       negative_findings: assoc && /none/i.test(assoc) ? ['Denies the listed associated symptoms'] : [],
-      relevant_history: val('relevant_history') ? [val('relevant_history')] : [],
+      modifying_factors: val('modifying_factors') ? [val('modifying_factors')] : [],
+      relevant_history: val('prior_episodes') ? [val('prior_episodes')] : [],
       prior_actions: val('prior_actions') ? [val('prior_actions')] : [],
       functional_impact: val('functional_impact'),
-      missing_information: [], uncertainties: [],
+      uncertainties: [],
       suggested_discussion_points: ['Confirm history details with the patient.'],
       provenance: prov,
     };

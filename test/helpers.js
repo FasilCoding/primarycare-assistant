@@ -133,6 +133,7 @@ export async function answerCurrent(p, state, override) {
   let body;
   if (override) body = { questionId: q.id, idempotencyKey: idem(), ...override };
   else if (q.type === 'free_text') body = { questionId: q.id, idempotencyKey: idem(), value: 'Lower left side' };
+  else if (q.type === 'details') body = { questionId: q.id, idempotencyKey: idem(), parts: Object.fromEntries(q.options.map((p) => [p.key, p.options[0]])) };
   else {
     const opt = q.options.find((o) => !/^other$/i.test(o)) || q.options[0];
     body = { questionId: q.id, idempotencyKey: idem(), value: opt };

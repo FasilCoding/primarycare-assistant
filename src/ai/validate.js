@@ -118,7 +118,9 @@ export function semanticErrors(q, prior = []) {
     if (opts.some((o) => !o)) errs.push('empty option');
     for (const o of opts) {
       const b = bannedLanguage(o);
-      if (b && !/^(?:other|not sure|prefer not to answer)$/i.test(o)) { errs.push(`banned content in option: ${b}`); break; }
+      // "Prescription medicine" as an answer choice reports what the patient tried; it is not advice.
+      const reportedPrescription = b === 'treatment' && bannedLanguage(o.replace(/\bprescription (?:medicines?|medications?|drugs?|pills?)\b/gi, '')) === null;
+      if (b && !reportedPrescription && !/^(?:other|not sure|prefer not to answer)$/i.test(o)) { errs.push(`banned content in option: ${b}`); break; }
     }
     if (lower.includes('prefer not to answer')) errs.push('"Prefer not to answer" is provided by the application, not as an option');
     if (q.multi_select && opts.filter((o) => !EXCLUSIVE_OPTION.test(o)).length < 2) {

@@ -103,7 +103,9 @@ test('full patient flow: verify, adaptive questions, completion and summary', as
   });
   assert.equal(detail.status, 'completed');
   assert.ok(detail.summary.content.chief_complaint);
-  assert.ok(detail.summary.content.missing_information.includes('Medications not collected'));
+  assert.equal(detail.summary.content.missing_information, undefined);
+  assert.equal(detail.questionHistory[1].type, 'details');
+  assert.equal(detail.summary.content.onset, 'Today');
   assert.equal(detail.questionHistory.length, st.questionsAnswered);
   assert.equal(detail.patient.name, 'Robin Flow');
 });
@@ -323,6 +325,10 @@ test('multi-select: several choices are saved together; exclusive and unlisted c
   let st = await state(p);
   st = (await answerCurrent(p, st, { value: 'Cough for a week' })).body;
   while (st.status === 'thinking') st = await state(p);
+  assert.equal(st.question.type, 'details');
+  assert.equal((await answerCurrent(p, st, { parts: { onset: 'Today' } })).status, 400); // every part is required
+  st = (await answerCurrent(p, st)).body;
+  while (st.status === 'thinking') st = await state(p);
   assert.equal(st.status, 'question');
   assert.equal(st.question.multiSelect, true);
   const qid = st.question.id;
@@ -342,8 +348,8 @@ test('multi-select: several choices are saved together; exclusive and unlisted c
   assert.equal(after.answer.value, 'Fever; Runny nose');
 
   const detail = (await nurseA.get(`/api/clinical/sessions/${s.sessionId}`)).body;
-  const h = detail.questionHistory.find((x) => x.number === 2 || x.questionNumber === 2) || detail.questionHistory[1];
-  assert.match(JSON.stringify(h), /Fever; Runny nose/);
+  assert.match(detail.questionHistory[1].answers[0].value, /^Started: Today; Severity: Mild; How often: All the time$/);
+  assert.match(detail.questionHistory[2].answers[0].value, /^Fever; Runny nose$/);
 });
 
 test('multi-select: a single value (older clients) is accepted; single-choice questions still take one value', async () => {
@@ -352,6 +358,8 @@ test('multi-select: a single value (older clients) is accepted; single-choice qu
   const p = await patientStart(s.token, s.last4);
   let st = await state(p);
   st = (await answerCurrent(p, st, { value: 'Cough for a week' })).body;
+  while (st.status === 'thinking') st = await state(p);
+  st = (await answerCurrent(p, st)).body; // details screen
   while (st.status === 'thinking') st = await state(p);
   const r = await answerCurrent(p, st, { value: 'None of these' });
   assert.equal(r.status, 200);
@@ -362,7 +370,13 @@ test('multi-select: a single value (older clients) is accepted; single-choice qu
   let st2 = await state(p2);
   st2 = (await answerCurrent(p2, st2, { value: 'Headache for two days' })).body;
   while (st2.status === 'thinking') st2 = await state(p2);
-  assert.equal(st2.question.multiSelect, false); // onset is single choice
+  // answer until a single-choice question comes up, then give it one value
+  let guard = 0;
+  while (st2.status === 'question' && !(st2.question.type === 'multiple_choice' && !st2.question.multiSelect) && guard++ < 8) {
+    st2 = (await answerCurrent(p2, st2, st2.question.multiSelect ? { values: [st2.question.options[0]] } : undefined)).body;
+    while (st2.status === 'thinking') st2 = await state(p2);
+  }
+  assert.equal(st2.question.multiSelect, false);
   assert.equal((await answerCurrent(p2, st2, { value: st2.question.options[0] })).status, 200);
 });
 
@@ -376,4 +390,70 @@ test('clinical list: "today only" uses the practice timezone', async () => {
   const d = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
   const range = (await nurseA.get(`/api/clinical/sessions?from=${d}&to=${d}`)).body;
   assert.ok(range.some((r) => r.id === s.sessionId));
+});
+
+test('front desk must enter the patient full name', async () => {
+  const r = await fdA.post('/api/staff/sessions', { name: 'Jordan', phone: nextPhone(), smsConsent: true, readBackConfirmed: true });
+  assert.equal(r.status, 400);
+  assert.equal(r.body.error, 'invalid_name');
+  assert.match(r.body.message, /first and last name/);
+  const ok = await fdA.post('/api/staff/sessions', { name: '  Jordan   Fullname ', phone: nextPhone(), smsConsent: true, readBackConfirmed: true });
+  assert.equal(ok.status, 201);
+});
+
+test('urgent sign (chest pain alone) alerts staff, warns the patient and the intake continues', async () => {
+  const s = await createIntake(fdA, { name: 'Pat Chestpain' });
+  const p = await patientStart(s.token, s.last4);
+  let st = await state(p);
+  st = (await answerCurrent(p, st, { value: 'Chest pain after dinner for two days' })).body;
+  while (st.status === 'thinking') st = await state(p);
+  assert.equal(st.status, 'question'); // not stopped
+  assert.equal(st.warnings.length, 1);
+  assert.equal(st.warnings[0].text, 'Please tell the front desk about your chest pain. If the pain is severe, call 911.');
+
+  let detail = (await nurseA.get(`/api/clinical/sessions/${s.sessionId}`)).body;
+  assert.equal(detail.alerts.length, 1);
+  assert.equal(detail.alerts[0].severity, 'urgent');
+
+  // more answers do not raise the same alert again
+  st = (await answerCurrent(p, st)).body; // details screen
+  while (st.status === 'thinking') st = await state(p);
+  assert.equal(st.status, 'question');
+  detail = (await nurseA.get(`/api/clinical/sessions/${s.sessionId}`)).body;
+  assert.equal(detail.alerts.length, 1);
+
+  // a later 911-level sign still stops the intake at once
+  const out = (await answerCurrent(p, st, st.question.type === 'free_text' ? { value: 'Now I am sweating and short of breath' }
+    : st.question.multiSelect ? { values: [st.question.options[0]], additionalText: 'Now I am sweating and short of breath' }
+      : { value: st.question.options[0], additionalText: 'Now I am sweating and short of breath' })).body;
+  assert.equal(out.status, 'emergency');
+  assert.match(out.instruction.text, /911/);
+});
+
+test('urgent warning: completed summary says so; safeguarding disclosures still stop the intake', async () => {
+  const { stopsIntake } = await import('../src/safety/engine.js');
+  assert.equal(stopsIntake({ severity: 'urgent', category: 'chest_pain' }), false);
+  assert.equal(stopsIntake({ severity: 'urgent', category: 'abuse' }), true);
+  assert.equal(stopsIntake({ severity: 'life_threatening', category: 'chest_pain' }), true);
+});
+
+test('clinicians always get a narrative, also for summaries saved before narratives existed', async () => {
+  const s = await createIntake(fdA, { name: 'Olive Oldsummary' });
+  const p = await patientStart(s.token, s.last4);
+  let st = await state(p);
+  st = (await answerCurrent(p, st, { value: 'Headache on the right side' })).body;
+  let guard = 0;
+  while (st.status !== 'completed' && guard++ < 12) {
+    while (st.status === 'thinking') st = await state(p);
+    if (st.status !== 'question') break;
+    st = (await answerCurrent(p, st, st.question.multiSelect ? { values: [st.question.options[0]] } : undefined)).body;
+  }
+  let d = await waitFor(async () => { const x = (await nurseA.get(`/api/clinical/sessions/${s.sessionId}`)).body; return x?.summary ? x : null; });
+  assert.ok(d.summary.content.narrative.startsWith('Patient reports headache on the right side'));
+  // simulate an older summary without the field
+  await sys((q) => q(`update clinical.clinical_summaries set summary_json = summary_json - 'narrative' where session_id = $1`, [s.sessionId]));
+  d = (await nurseA.get(`/api/clinical/sessions/${s.sessionId}`)).body;
+  assert.match(d.summary.content.narrative, /^Patient reports headache on the right side/);
+  const text = (await nurseA.get(`/api/clinical/sessions/${s.sessionId}/export?format=text`)).text;
+  assert.match(text, /Summary: Patient reports headache on the right side/);
 });

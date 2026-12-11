@@ -2,6 +2,7 @@
 // invitations and roles, link expiry and verification mode, SMS settings,
 // patient counts (detailed usage is platform-admin only), audit history and data-subject request support (§14.11).
 // Practice admins see no clinical content unless they also hold a clinical role.
+import { cleanName, patientNameProblem } from '../lib/names.js';
 import express from 'express';
 import { tenant } from '../db/index.js';
 import { config } from '../config.js';
@@ -176,7 +177,8 @@ router.get('/patients', async (req, res) => {
 router.post('/patients/:id/correct', async (req, res) => {
   const id = uuidParam(req.params.id);
   const note = str(req.body?.verificationNote, { min: 5, max: 500, field: 'Verification note' });
-  const name = req.body?.name ? str(req.body.name, { min: 1, max: 100, field: 'Name' }) : null;
+  const name = req.body?.name ? cleanName(req.body.name) : null;
+  if (name && patientNameProblem(name)) throw badRequest('invalid_name', patientNameProblem(name));
   const phone = req.body?.phone ? normalizeUsPhone(String(req.body.phone)) : null;
   if (req.body?.phone && !phone) throw badRequest('invalid_phone', 'Enter a valid US phone number.');
   await tenant(req.staff.practiceId, async (q) => {

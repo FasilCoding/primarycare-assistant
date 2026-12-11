@@ -44,7 +44,10 @@ async function testQuestion() {
   const history = [{ n: 1, question: 'What brings you in today?', category: 'reason_for_visit',
     answer: 'Sore throat and mild fever since [3 days before the visit]', declined: false }];
   const started = Date.now();
-  const { decision, interactions, incidents } = await decideNext({ sessionRef: 'ai-check', questionsAnswered: 1, history });
+  // The fixed details screen (no AI) follows question 1, so start after it to exercise the model.
+  history.push({ n: 2, question: 'A few quick details about this problem', category: 'details',
+    answer: 'Started: 1-3 days ago; Severity: Moderate; How often: It comes and goes', declined: false });
+  const { decision, interactions, incidents } = await decideNext({ sessionRef: 'ai-check', questionsAnswered: 2, history });
   const last = interactions[interactions.length - 1];
   console.log(`\nResult source: ${decision.source}  (${Date.now() - started} ms, ${interactions.length} call(s))`);
   if (decision.question) console.log(`Question: ${decision.question.text}${decision.question.options?.length ? `\nOptions:  ${decision.question.options.join(' | ')}` : ''}`);

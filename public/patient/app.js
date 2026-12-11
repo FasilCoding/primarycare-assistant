@@ -176,7 +176,10 @@
     const isRevision = !!existing;
     let selected = existing && !existing.declined ? existing.value : null;
     // "Choose all that apply" questions keep a set of selections.
-    const multi = !!q.multiSelect && !q.isInitial && q.type !== 'free_text';
+    const multi = !!q.multiSelect && !q.isInitial && q.type === 'multiple_choice';
+    // Fixed details screen: one single-choice group per part.
+    const parts = q.type === 'details' ? q.options : null;
+    const chosen = parts && existing && !existing.declined && existing.values && !Array.isArray(existing.values) ? { ...existing.values } : {};
     const picked = new Set(multi && existing && !existing.declined
       ? (Array.isArray(existing.values) ? existing.values : q.options.filter((o) => String(existing.value || '').split('; ').includes(o)))
       : []);
@@ -196,6 +199,24 @@
       input.addEventListener('input', upd); upd();
       body.push(h('label', { for: 'answer', class: 'sr-only' }, q.text), input, counter,
         h('p', { class: 'hint', id: 'ans-hint' }, q.isInitial ? 'Describe it in your own words. Please do not include your name or phone number.' : 'Type your answer.'));
+    } else if (parts) {
+      parts.forEach((part, pi) => {
+        const legendId = `part-${pi}-label`;
+        const group = h('div', { class: 'options', role: 'radiogroup', 'aria-labelledby': legendId });
+        part.options.forEach((opt, i) => {
+          const id = `part-${pi}-opt-${i}`;
+          const radio = h('input', { type: 'radio', name: `part-${part.key}`, id, value: opt });
+          if (chosen[part.key] === opt) radio.checked = true;
+          const lab = h('label', { class: `option${chosen[part.key] === opt ? ' selected' : ''}`, for: id }, radio, h('span', {}, opt));
+          radio.addEventListener('change', () => {
+            chosen[part.key] = opt;
+            group.querySelectorAll('.option').forEach((o) => o.classList.remove('selected'));
+            lab.classList.add('selected');
+          });
+          group.appendChild(lab);
+        });
+        body.push(h('fieldset', { class: 'detail-part' }, h('legend', { id: legendId }, part.label), group));
+      });
     } else if (multi) {
       const hintId = 'multi-hint';
       const group = h('div', { class: 'options', role: 'group', 'aria-label': q.text, 'aria-describedby': hintId });
@@ -263,6 +284,10 @@
         if (q.isInitial && v.length < 2) return showErr('Please tell us a little more (at least 2 characters).');
         if (!v) return showErr('Please type an answer, or choose "Prefer not to answer".');
         payload = { value: v };
+      } else if (parts) {
+        const missing = parts.find((p) => !chosen[p.key]);
+        if (missing) return showErr(`Please answer "${missing.label}" (or choose "Not sure").`);
+        payload = { parts: { ...chosen } };
       } else if (multi) {
         if (!picked.size) return showErr('Please choose at least one answer, or "Prefer not to answer".');
         const details = other?.ta.value.trim() || '';
@@ -288,6 +313,7 @@
     nav.appendChild(h('button', { type: 'button', class: 'link', onclick: confirmEnd }, 'End questionnaire'));
 
     render(h('div', {},
+      warningBanner(state),
       h('p', { class: 'progress' }, progress),
       h('h1', { class: 'question' }, q.text),
       ...body, err, actions, nav));
@@ -327,10 +353,25 @@
     }
   }
 
+  // Urgent warnings that let the questionnaire continue: shown full screen once, then as a reminder.
+  const seenWarnings = new Set();
+  function warningScreen(state, fresh) {
+    fresh.forEach((w) => seenWarnings.add(w.id));
+    render(h('div', { class: 'warning-box stack', role: 'alert' },
+      ...fresh.map((w) => h('p', { class: 'warning-text' }, w.text)),
+      h('button', { type: 'button', 'data-autofocus': true, onclick: () => show(state) }, 'Continue')));
+  }
+  function warningBanner(state) {
+    if (!state.warnings?.length) return null;
+    return h('p', { class: 'notice warn', role: 'note' }, state.warnings[0].text);
+  }
+
   function show(state) {
     if (!state) return loadState();
     lastState = state;
     setBrand(state.practice);
+    const fresh = (state.warnings || []).filter((w) => !seenWarnings.has(w.id));
+    if (fresh.length && ['question', 'thinking', 'help'].includes(state.status)) return warningScreen(state, fresh);
     if (state.status === 'question') {
       if (editing) return questionScreen(state, editing, editing.answer);
       return questionScreen(state, state.question, null);

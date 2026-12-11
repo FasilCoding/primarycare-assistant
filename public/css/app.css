@@ -67,11 +67,18 @@ input[aria-invalid=true] { border-color: var(--danger); }
   background: #fff; cursor: pointer; font-weight: 500; }
 .option input { width: 22px; height: 22px; flex: none; }
 .option.selected { border-color: var(--primary); background: var(--info-bg); }
+.detail-part { border: 0; padding: 0; margin: 0 0 1.25rem; min-width: 0; }
+.detail-part legend { font-weight: 700; font-size: 1.1rem; padding: 0; margin-bottom: .6rem; }
+.detail-part .options { margin-bottom: 0; }
 .patient .actions { display: grid; gap: .6rem; margin-top: 1rem; }
 .patient .actions button { width: 100%; }
 .counter { text-align: right; font-size: .85rem; color: var(--muted); }
 .emergency-box { background: var(--danger-bg); border: 3px solid var(--danger); border-radius: var(--radius); padding: 1rem; }
 .emergency-box h1 { color: var(--danger); }
+.warning-box { background: var(--warn-bg); border: 2px solid var(--warn); border-radius: var(--radius); padding: 1.25rem 1rem; }
+.warning-box .warning-text { font-size: 1.2rem; font-weight: 600; margin: 0; }
+.ai-block .narrative { font-size: 1.1rem; line-height: 1.55; margin: .25rem 0 .75rem; }
+.summary-details > summary { cursor: pointer; color: var(--primary); font-weight: 600; margin-bottom: .5rem; }
 .footer-note { margin-top: 2rem; font-size: .9rem; color: var(--muted); }
 .answered-list { list-style: none; padding: 0; margin: 0; }
 .answered-list li { border-bottom: 1px solid var(--border); padding: .5rem 0; }

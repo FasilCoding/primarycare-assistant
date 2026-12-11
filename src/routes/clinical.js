@@ -1,6 +1,7 @@
 // Clinical dashboard API — nurses and physicians only (§13). Every clinical
 // read is audit-logged (§3.2, §14.8). Re-identification happens here, in the
 // application layer, for authorized clinical users (§14.1).
+import { composeNarrative } from '../ai/summary.js';
 import express from 'express';
 import { tenant } from '../db/index.js';
 import { audit, actorFrom } from '../lib/audit.js';
@@ -118,7 +119,7 @@ function shapeDetail(d) {
 function shapeSummary(x) {
   return { version: x.version, partial: x.is_partial, fallback: x.is_fallback, reviewStatus: x.review_status,
     reviewedBy: x.reviewed_by_name, reviewedAt: x.reviewed_at, generatedAt: x.generated_at, aiModel: x.ai_model,
-    promptVersion: x.prompt_version, content: x.summary_json };
+    promptVersion: x.prompt_version, content: withNarrative(x.summary_json) };
 }
 
 router.get('/sessions/:id', async (req, res) => {
@@ -251,7 +252,13 @@ router.post('/alerts/:id/resolve', async (req, res) => {
 
 // ── Export / print / copy (§13.6) ──
 const DISCLAIMER = 'AI-assisted intake summary for clinician review. Not a diagnosis and not the legal medical record. File in the practice EHR per practice policy.';
-const D2_NOTE = 'Limitation: age, sex, medications and allergies were not collected by this intake (complaint-focused MVP). Confirm verbally.';
+/** Summaries made before the narrative existed get one composed from their saved fields when shown. */
+function withNarrative(content) {
+  if (!content || content.narrative) return content;
+  return { ...content, narrative: composeNarrative({ associated_symptoms: [], modifying_factors: [], prior_actions: [], ...content }) };
+}
+
+const D2_NOTE = 'Scope: this intake collects only the reason for the visit and its details; medications, allergies and history are collected by the care team.';
 
 function toText(d) {
   const det = shapeDetail(d);
@@ -265,10 +272,12 @@ function toText(d) {
   lines.push('');
   if (sm) {
     const f = (label, v) => lines.push(`${label}: ${Array.isArray(v) ? (v.length ? v.join('; ') : 'None reported') : v ?? 'Not collected'}`);
+    if (sm.narrative) { lines.push(`Summary: ${sm.narrative}`); lines.push(''); }
     f('Chief complaint', sm.chief_complaint); f('Symptom description', sm.symptom_description); f('Onset', sm.onset);
     f('Duration', sm.duration); f('Severity', sm.severity); f('Location', sm.location); f('Associated symptoms', sm.associated_symptoms);
+    f('Better or worse with', sm.modifying_factors || []);
     f('Positive findings', sm.positive_findings); f('Negative findings', sm.negative_findings); f('Relevant history', sm.relevant_history);
-    f('Prior actions', sm.prior_actions); f('Functional impact', sm.functional_impact); f('Missing information', sm.missing_information);
+    f('Prior actions', sm.prior_actions); f('Functional impact', sm.functional_impact);
     f('Uncertainties', sm.uncertainties); f('Safety screening', sm.safety_screening);
     f('Suggested discussion points (AI-generated suggestions)', sm.suggested_discussion_points);
   }
@@ -311,8 +320,8 @@ router.get('/sessions/:id/export', async (req, res) => {
   }
   if (format === 'csv') {
     const sm = det.summary?.content || {};
-    const fields = ['chief_complaint', 'symptom_description', 'onset', 'duration', 'severity', 'location', 'associated_symptoms',
-      'positive_findings', 'negative_findings', 'relevant_history', 'prior_actions', 'functional_impact', 'missing_information',
+    const fields = ['narrative', 'chief_complaint', 'symptom_description', 'onset', 'duration', 'severity', 'location', 'associated_symptoms',
+      'modifying_factors', 'positive_findings', 'negative_findings', 'relevant_history', 'prior_actions', 'functional_impact',
       'uncertainties', 'safety_screening', 'suggested_discussion_points', 'partial'];
     const header = ['practice', 'patient', 'session_ref', 'status', 'summary_version', 'reviewed_by', 'reviewed_at', ...fields, 'disclaimer'];
     const row = [det.practiceName, det.patient.name, det.ref, det.status, det.summary?.version, det.summary?.reviewedBy, det.summary?.reviewedAt,

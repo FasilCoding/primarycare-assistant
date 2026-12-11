@@ -3,7 +3,24 @@
 // Used when the AI is unavailable, returns invalid output after two retries,
 // or when a prompt-injection attempt is detected.
 
-export const FALLBACK_VERSION = 'fallback-bank-2026-12-11.1-draft';
+export const FALLBACK_VERSION = 'fallback-bank-2026-12-11.2-draft';
+
+/**
+ * Fixed "details" screen asked right after the reason for visit (clinical complaints only).
+ * Three single-choice parts on one screen; counts as one question.
+ */
+export const DETAILS_QUESTION = {
+  category: 'details', type: 'details', text: 'A few quick details about this problem',
+  options: [
+    { key: 'onset', short: 'Started', label: 'When did it start?',
+      options: ['Today', '1-3 days ago', '4-7 days ago', '1-4 weeks ago', 'More than a month ago', 'Not sure'] },
+    { key: 'severity', short: 'Severity', label: 'How bad is it right now?',
+      options: ['Mild', 'Moderate', 'Severe', 'Not sure'] },
+    { key: 'frequency', short: 'How often', label: 'How often do you notice it?',
+      options: ['All the time', 'Several times a day', 'Once a day or less', 'It comes and goes', 'Not sure'] },
+  ],
+  multi_select: false, allow_other_text: false, other_text_required: false,
+};
 
 export const FALLBACK_QUESTIONS = [
   { category: 'onset', text: 'When did this problem start?', type: 'multiple_choice',
@@ -32,8 +49,9 @@ export const FALLBACK_QUESTIONS = [
   { category: 'functional_impact', text: 'How much is this affecting your daily activities?', type: 'multiple_choice',
     options: ['Not at all', 'A little', 'A lot', 'I cannot do my usual activities', 'Not sure'],
     allow_other_text: true, other_text_required: false },
-  { category: 'relevant_history', text: 'Is there anything else about your health that you think is related to this visit?', type: 'free_text',
-    options: [], allow_other_text: false, other_text_required: false },
+  { category: 'modifying_factors', text: 'What, if anything, makes this problem worse?', type: 'multiple_choice',
+    options: ['Moving or being active', 'Eating or drinking', 'Lying down', 'Stress', 'Nothing I have noticed', 'Other', 'Not sure'],
+    multi_select: true, allow_other_text: true, other_text_required: true },
 ];
 
 /**

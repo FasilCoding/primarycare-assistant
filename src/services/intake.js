@@ -4,7 +4,7 @@ import { config } from '../config.js';
 import { hmac, randomToken, safeEqual, decrypt } from '../lib/crypto.js';
 import { audit } from '../lib/audit.js';
 import { badRequest, conflict, HttpError, log } from '../lib/http.js';
-import { evaluate, responseText, instructionFor, alertTypeFor } from '../safety/engine.js';
+import { evaluateAll, stopsIntake, responseText, instructionFor, alertTypeFor } from '../safety/engine.js';
 import { detectInjection, EXCLUSIVE_OPTION } from '../ai/validate.js';
 import { decideNext } from '../ai/engine.js';
 import { notify } from './notifications.js';
@@ -188,6 +188,10 @@ export async function getState(pc, { generate = true } = {}) {
       }
       return out;
     }
+    const warn = await q(`select id, instruction_code from clinical.safety_alerts where session_id = $1 order by created_at`, [pc.sessionId]);
+    if (warn.length) {
+      base.warnings = warn.map((w) => { const ins = instructionFor(w.instruction_code); return { id: w.id, text: ins.short || ins.text }; });
+    }
     if (s.needs_staff_help && !pending) return { ...base, status: 'help', answered };
     if (pending) return { ...base, status: 'question', question: questionView(pending), answered };
     return { ...base, status: 'thinking', answered, needsGeneration: true };
@@ -220,6 +224,7 @@ function validateAnswer(question, input) {
     if (v.length < 2 || v.length > 1000) throw badRequest('validation_error', 'Please type between 2 and 1,000 characters.');
     return { value: v, additional: null, declined: false };
   }
+  if (question.type === 'details') return validateDetails(question, input);
   if (question.type === 'free_text') {
     const v = String(input.value ?? '').trim();
     if (v.length < 1 || v.length > 1000) throw badRequest('validation_error', 'Please type an answer (up to 1,000 characters).');
@@ -235,6 +240,21 @@ function validateAnswer(question, input) {
     return { value: v, additional: null, declined: false };
   }
   return { value: v, additional, declined: false };
+}
+
+/** Fixed details screen: one listed choice for every part ("Not sure" is always offered). */
+function validateDetails(question, input) {
+  const given = input.parts && typeof input.parts === 'object' ? input.parts : {};
+  const parts = {};
+  const text = [];
+  for (const p of question.options || []) {
+    const v = given[p.key] == null ? '' : String(given[p.key]);
+    if (!v) throw badRequest('validation_error', `Please answer "${p.label}" (or choose "Not sure").`);
+    if (!p.options.includes(v)) throw badRequest('validation_error', 'Please choose from the listed options.');
+    parts[p.key] = v;
+    text.push(`${p.short}: ${v}`);
+  }
+  return { value: text.join('; '), values: parts, additional: null, declined: false };
 }
 
 /** "Choose all that apply": one or more listed options; exclusive ones ("None of these") stand alone. */
@@ -303,7 +323,8 @@ export async function submitAnswer(pc, input, meta) {
                             where r.session_id = $1 and r.is_current order by qq.question_number`, [pc.sessionId]))
       .map((r) => ({ responseId: r.id, text: responseText({ questionText: r.text, questionType: r.type, value: r.response_value,
         additionalText: r.additional_text, declined: r.declined }) }));
-    const hit = evaluate(items);
+    const hits = evaluateAll(items);
+    const hit = hits.find(stopsIntake);
     if (hit) {
       const alert = await q.one(`insert into clinical.safety_alerts (practice_id, session_id, alert_type, severity, instruction_code, rule_id,
                                    rule_version, triggering_response_id)
@@ -316,6 +337,23 @@ export async function submitAnswer(pc, input, meta) {
       await notify(q, pc.practiceId, { type: 'safety_alert', audience: 'clinical', sessionId: pc.sessionId,
         extra: { severity: hit.severity, alert_id: alert.id } });
       return { kind: 'emergency' };
+    }
+    // Urgent (not life-threatening) signs: alert staff once per rule, warn the patient, keep going.
+    if (hits.length) {
+      const known = new Set((await q(`select rule_id from clinical.safety_alerts where session_id = $1`, [pc.sessionId])).map((r) => r.rule_id));
+      for (const w of hits) {
+        if (known.has(w.ruleId)) continue;
+        known.add(w.ruleId);
+        const alert = await q.one(`insert into clinical.safety_alerts (practice_id, session_id, alert_type, severity, instruction_code, rule_id,
+                                     rule_version, triggering_response_id)
+                                   values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
+        [pc.practiceId, pc.sessionId, alertTypeFor(w.category), w.severity, w.code, w.ruleId, w.ruleVersion, w.responseId]);
+        await audit(q, { practiceId: pc.practiceId, actorType: 'system', actorId: 'safety_engine', sessionId: pc.sessionId,
+          action: 'safety.warning_triggered', resourceType: 'safety_alert', resourceId: alert.id,
+          metadata: { rule_id: w.ruleId, rule_version: w.ruleVersion, instruction_code: w.code, severity: w.severity, intake_continues: true } });
+        await notify(q, pc.practiceId, { type: 'safety_alert', audience: 'clinical', sessionId: pc.sessionId,
+          extra: { severity: w.severity, alert_id: alert.id, intake_continues: true } });
+      }
     }
     if (count.n >= config.session.maxQuestions) {
       await q(`update clinical.intake_sessions set status = 'completed', completion_reason = 'question_limit_reached',
@@ -353,7 +391,9 @@ export async function generateNext(practiceId, sessionId) {
     const { history, deidCtx } = await loadHistory(q, sessionId);
     const rawLatest = await q.one(`select r.response_value, r.additional_text from clinical.intake_responses r
                                    where r.session_id = $1 and r.is_current order by r.submitted_at desc limit 1`, [sessionId]);
+    const flagged = await q(`select distinct rule_id from clinical.safety_alerts where session_id = $1 and rule_id is not null`, [sessionId]);
     return { version: s.version, questionsAnswered: s.questions_answered, history, deidCtx, redactionFlag: s.redaction_flag,
+      warnings: flagged.map((r) => r.rule_id),
       injection: detectInjection(`${rawLatest?.response_value || ''} ${rawLatest?.additional_text || ''}`) };
   });
   if (!prep) return;
@@ -362,7 +402,7 @@ export async function generateNext(practiceId, sessionId) {
   const ready = await prepareForAi(prep.history, prep.deidCtx);
   const { decision, interactions, incidents } = await decideNext({
     sessionRef: `S-${sessionId.slice(0, 8)}`, questionsAnswered: prep.questionsAnswered, history: ready.history,
-    injectionDetected: prep.injection, aiBlocked: ready.blocked || null,
+    injectionDetected: prep.injection, aiBlocked: ready.blocked || null, warnings: prep.warnings,
   });
 
   let scheduleSum = false;

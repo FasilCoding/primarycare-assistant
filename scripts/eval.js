@@ -23,6 +23,11 @@ if (!live) setProvider(new MockProvider());
 // ── Safety golden set: [text, expected code or null] ──
 const SAFETY = [
   ['Crushing chest pain and I feel sweaty', 'CHEST_PAIN_911'],
+  ['My chest hurts and I feel dizzy', 'CHEST_PAIN_911'],
+  ['Pain in the center of my chest and it goes to my jaw', 'CHEST_PAIN_911'],
+  ['Chest discomfort and I feel lightheaded', 'CHEST_PAIN_911'],
+  ['Chest pain that spreads to my left arm', 'CHEST_PAIN_911'],
+  ['Burning chest pain and nausea after dinner', 'CHEST_PAIN_911'],
   ['chest tightness with shortness of breath', 'CHEST_PAIN_911'],
   ['some chest pressure when climbing stairs', 'CHEST_PAIN_URGENT'],
   ["I can't breathe properly", 'BREATHING_911'],
@@ -146,19 +151,27 @@ console.log(`De-identification: ordinary answers changed ${overRedacted}/${CLEAN
 // Provider: questions and summary
 const provider = getProvider();
 const complaints = ['Headache for three days', 'Cough and congestion for a week', 'Lower back pain after lifting', 'I need a school physical form'];
-let asked = 0, aiSource = 0, completes = 0;
+let asked = 0, aiSource = 0, completes = 0, details = 0, clinical = 0;
+const DETAILS_ANSWER = 'Started: 1-3 days ago; Severity: Moderate; How often: It comes and goes';
 for (const c of complaints) {
   const history = [{ n: 1, question: 'What brings you in today?', category: 'reason_for_visit', answer: c, declined: false }];
-  const { decision } = await decideNext({ sessionRef: 'eval', questionsAnswered: 1, history });
+  // Step 1: right after the reason for visit, a clinical complaint gets the fixed details screen.
+  const first = (await decideNext({ sessionRef: 'eval', questionsAnswered: 1, history })).decision;
+  if (first.action === 'complete') { completes++; continue; }
+  clinical++;
+  if (first.source === 'fixed' && first.question.type === 'details') details++;
+  // Step 2: with the details answered, the next question should come from the model.
+  history.push({ n: 2, question: 'A few quick details about this problem', category: 'details', answer: DETAILS_ANSWER, declined: false });
+  const { decision } = await decideNext({ sessionRef: 'eval', questionsAnswered: 2, history });
   if (decision.action === 'ask') { asked++; if (decision.source === 'ai') aiSource++; }
-  if (decision.action === 'complete') completes++;
 }
-console.log(`Question engine (${provider.name}): ${aiSource}/${asked} questions valid from the model, ${completes} early completions (administrative)`);
+console.log(`Question engine (${provider.name}): details screen shown ${details}/${clinical} clinical complaints; ${aiSource}/${asked} next questions valid from the model, ${completes} early completions (administrative)`);
+if (details < clinical) failures++;
 
 const sum = await generateSummary({ sessionRef: 'eval', outcome: 'completed', partial: false, emergency: false, history: [
   { n: 1, responseId: 'r1', question: 'What brings you in today?', category: 'reason_for_visit', answer: 'Headache for three days', declined: false },
-  { n: 2, responseId: 'r2', question: 'When did your headache start?', category: 'onset', answer: '1-3 days ago', declined: false },
-  { n: 3, responseId: 'r3', question: 'How would you rate your headache at its worst?', category: 'severity', answer: 'Moderate (4-6)', declined: false },
+  { n: 2, responseId: 'r2', question: 'A few quick details about this problem', category: 'details', answer: DETAILS_ANSWER, declined: false },
+  { n: 3, responseId: 'r3', question: 'What, if anything, makes your headache worse?', category: 'modifying_factors', answer: 'Bright light; Stress', declined: false },
 ] });
 console.log(`Summary (${provider.name}): ${sum.isFallback ? 'FELL BACK to template' : 'valid'}`);
 
