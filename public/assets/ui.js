@@ -16,7 +16,72 @@ window.UI = (() => {
       if (c == null || c === false) continue;
       el.appendChild(typeof c === 'string' || typeof c === 'number' ? document.createTextNode(String(c)) : c);
     }
+    if (tag === 'table' && el.classList.contains('responsive')) labelCells(el);
     return el;
+  }
+
+  // Responsive tables stack into cards on narrow screens; each cell shows its
+  // column heading (data-label) so the card stays readable.
+  function labelCells(table) {
+    const heads = [...table.querySelectorAll('thead th')].map((th) => th.textContent.trim());
+    for (const tr of table.querySelectorAll('tbody tr')) {
+      [...tr.children].forEach((td, i) => { if (!td.hasAttribute('data-label') && heads[i]) td.setAttribute('data-label', heads[i]); });
+    }
+  }
+
+  /** Formats US phone digits progressively: "(312) 482-91", "+1 (312) 482-9100". */
+  function formatUsPhone(value) {
+    let d = String(value || '').replace(/\D/g, '');
+    // US area codes never start with 1, so a leading 1 is the country code.
+    const cc = d.startsWith('1');
+    if (cc) d = d.slice(1);
+    d = d.slice(0, 10);
+    let out = '';
+    if (d.length > 0) out = d.length < 4 ? `(${d}` : `(${d.slice(0, 3)}) `;
+    if (d.length >= 4) out += d.slice(3, 6);
+    if (d.length >= 7) out += `-${d.slice(6)}`;
+    return cc ? (out ? `+1 ${out}` : '+1') : out;
+  }
+
+  /**
+   * Why a US number would be rejected, or null if it is acceptable. Mirrors
+   * normalizeUsPhone in src/lib/phone.js (the server stays the authority).
+   * Returns 'incomplete' while fewer than 10 digits have been entered.
+   */
+  function usPhoneProblem(value) {
+    let d = String(value || '').replace(/\D/g, '');
+    if (d.length === 11 && d.startsWith('1')) d = d.slice(1);
+    if (d.length < 10) return 'incomplete';
+    if (d.length > 10) return 'Too many digits for a US number.';
+    if (/^[01]/.test(d)) return 'The area code (first 3 digits) cannot start with 0 or 1.';
+    if (/^[01]/.test(d.slice(3))) return 'The 4th digit cannot be 0 or 1 (the exchange cannot start with 0 or 1).';
+    if (/^\d11/.test(d)) return 'The area code cannot be a service code like 211 or 911.';
+    if (d.slice(3, 6) === '555' && d.slice(6, 8) === '01') return 'Numbers 555-0100 to 555-0199 are reserved for fiction and cannot receive texts.';
+    return null;
+  }
+
+  /** Formats a phone <input> as the user types or pastes, keeping the caret after the same digit. */
+  function phoneMask(input) {
+    input.setAttribute('inputmode', 'tel');
+    input.setAttribute('maxlength', '20');
+    input.addEventListener('input', (e) => {
+      const raw = input.value;
+      const caret = input.selectionStart ?? raw.length;
+      let digitsBefore = raw.slice(0, caret).replace(/\D/g, '').length;
+      let next = formatUsPhone(raw);
+      // Backspace over a format character (")", " ", "-"): remove the digit before it instead.
+      if (e.inputType === 'deleteContentBackward' && next === formatUsPhone(input.dataset.prev || '') && digitsBefore > 0) {
+        const all = raw.replace(/\D/g, '');
+        next = formatUsPhone(all.slice(0, digitsBefore - 1) + all.slice(digitsBefore));
+        digitsBefore -= 1;
+      }
+      input.value = next;
+      input.dataset.prev = next;
+      let pos = 0;
+      for (let seen = 0; pos < next.length && seen < digitsBefore; pos++) if (/\d/.test(next[pos])) seen++;
+      if (document.activeElement === input) input.setSelectionRange(pos, pos);
+    });
+    return input;
   }
 
   function makeApi(base, getCsrf, onUnauthorized) {
@@ -102,5 +167,5 @@ window.UI = (() => {
     } catch { /* audio unavailable */ }
   }
 
-  return { h, makeApi, toast, fmt, time, svgNode, dialog, confirmDialog, beep };
+  return { h, makeApi, toast, fmt, time, svgNode, dialog, confirmDialog, beep, formatUsPhone, phoneMask, usPhoneProblem };
 })();

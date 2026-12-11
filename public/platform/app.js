@@ -74,19 +74,19 @@
     return h('section', { class: 'card stack' },
       h('h2', {}, 'Subscriptions and active patients'),
       h('p', { class: 'small muted' }, `Active patients = distinct patients who verified and started at least one intake in the practice's current billing cycle (the trial period during a trial). Payment provider: ${bill.provider}.`),
-      h('table', {}, h('thead', {}, h('tr', {}, ['Practice', 'Subscription', 'Billing cycle', 'Active patients', 'Est. charge', 'Payment method', ''].map((t) => h('th', {}, t)))),
+      h('table', { class: 'responsive' }, h('thead', {}, h('tr', {}, ['Practice', 'Subscription', 'Billing cycle', 'Active patients', 'Est. charge', 'Payment method', 'Actions'].map((t) => h('th', {}, t)))),
         h('tbody', {}, bill.practices.map((p) => {
           const days = h('input', { type: 'number', min: '1', max: '180', value: '14', class: 'small', 'aria-label': `Days to extend trial for ${p.name}` });
           const canExtend = p.status === 'trialing' || (p.status === 'past_due' && !p.paymentMethodReady);
           return h('tr', {},
-            h('td', {}, p.name, p.practiceStatus !== 'active' ? h('div', { class: 'small muted' }, p.practiceStatus) : null),
-            h('td', {}, h('span', { class: `badge ${p.status === 'active' ? 'ok' : p.status === 'past_due' ? 'warn' : 'info'}` }, BILLING_LABEL[p.status] || p.status),
-              p.status === 'trialing' ? h('div', { class: 'small' }, `${p.trialDaysRemaining} day(s) left · ends ${day(p.trialEndsAt)}${p.trialExtendedDays ? ` · extended ${p.trialExtendedDays}d` : ''}`) : null),
-            h('td', { class: 'small' }, `${day(p.periodStart)} – ${day(p.periodEnd)}`),
-            h('td', {}, h('strong', {}, String(p.activePatients))),
-            h('td', {}, p.status === 'trialing' ? '$0.00 (trial)' : money(p.estimatedChargeCents)),
-            h('td', { class: 'small' }, p.paymentMethodLabel || 'None'),
-            h('td', {}, h('div', { class: 'row' },
+            h('td', { 'data-label': 'Practice' }, h('div', {}, p.name, p.practiceStatus !== 'active' ? h('div', { class: 'small muted' }, p.practiceStatus) : null)),
+            h('td', { 'data-label': 'Subscription' }, h('div', {}, h('span', { class: `badge ${p.status === 'active' ? 'ok' : p.status === 'past_due' ? 'warn' : 'info'}` }, BILLING_LABEL[p.status] || p.status),
+              p.status === 'trialing' ? h('div', { class: 'small' }, `${p.trialDaysRemaining} day(s) left · ends ${day(p.trialEndsAt)}${p.trialExtendedDays ? ` · extended ${p.trialExtendedDays}d` : ''}`) : null)),
+            h('td', { class: 'small', 'data-label': 'Billing cycle' }, `${day(p.periodStart)} – ${day(p.periodEnd)}`),
+            h('td', { 'data-label': 'Active patients' }, h('strong', {}, String(p.activePatients))),
+            h('td', { 'data-label': 'Est. charge' }, p.status === 'trialing' ? '$0.00 (trial)' : money(p.estimatedChargeCents)),
+            h('td', { class: 'small', 'data-label': 'Payment method' }, p.paymentMethodLabel || 'None'),
+            h('td', { 'data-label': 'Actions' }, h('div', { class: 'row' },
               h('button', { type: 'button', class: 'small', onclick: () => usageDetails(p) }, 'Details'),
               canExtend ? h('div', { class: 'row' }, days, h('button', { type: 'button', class: 'small secondary', onclick: async () => {
               if (!(await confirmDialog('Extend trial', `Extend the free trial for ${p.name} by ${days.value} day(s)?`, 'Extend'))) return;
@@ -113,8 +113,8 @@
   /** All-practice usage, collapsed until the admin asks for it. */
   function usageSummaryCard(usage) {
     const body = h('div', { class: 'stack hidden' },
-      h('table', {}, h('thead', {}, h('tr', {}, ['Practice', 'Sessions 30d', 'Completed', 'Emergencies'].map((t) => h('th', {}, t)))),
-        h('tbody', {}, usage.perPractice.map((p) => h('tr', {}, h('td', {}, p.name), h('td', {}, String(p.sessions_30d)), h('td', {}, String(p.completed_30d)), h('td', {}, String(p.emergencies_30d)))))),
+      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Practice', 'Sessions 30d', 'Completed', 'Emergencies'].map((t) => h('th', {}, t)))),
+        h('tbody', {}, usage.perPractice.map((p) => h('tr', {}, h('td', {}, p.name), h('td', {}, String(p.sessions_30d)), h('td', {}, String(p.completed_30d)), h('td', {}, String(p.emergencies_30d))))))),
       h('p', { class: 'small' }, `SMS (30d): ${usage.sms.messages} sent, ${usage.sms.failed} failed, $${(usage.sms.cost_cents / 100).toFixed(2)}`),
       h('p', { class: 'small' }, `AI (7d): ${usage.ai.calls} calls, ${usage.ai.invalid} invalid, avg ${usage.ai.avg_latency_ms ?? '—'} ms, p95 ${usage.ai.p95_latency_ms ?? '—'} ms`));
     const toggle = h('button', { type: 'button', class: 'small secondary', 'aria-expanded': 'false', onclick: () => {
@@ -168,14 +168,16 @@
       h('main', { class: 'staff stack' },
         h('div', { class: 'notice info' }, 'This console shows no patient information. Clinical access requires an approved, time-limited break-glass grant and is audited.'),
         h('section', { class: 'card' }, h('h2', {}, 'Practices'),
-          h('table', {}, h('thead', {}, h('tr', {}, ['Practice', 'Status', 'Staff', 'Sessions (30d)', 'Retention (days)', 'Legal hold', ''].map((t) => h('th', {}, t)))),
+          h('table', { class: 'responsive' }, h('thead', {}, h('tr', {}, ['Practice', 'Status', 'Staff', 'Sessions (30d)', 'Retention (days)', 'Legal hold', 'Actions'].map((t) => h('th', {}, t)))),
             h('tbody', {}, practices.map((p) => {
               const status = h('select', { 'aria-label': 'Status' }, ['active', 'suspended', 'deactivated'].map((s) => h('option', { value: s, selected: p.status === s }, s)));
               const ret = h('input', { type: 'number', min: '30', max: '365', value: String(p.retention_days), 'aria-label': 'Retention days' });
               const hold = h('input', { type: 'checkbox', checked: p.legal_hold, 'aria-label': 'Legal hold' });
-              return h('tr', {}, h('td', {}, p.name, h('div', { class: 'small muted mono' }, p.id)), h('td', {}, status), h('td', {}, String(p.staff_count)),
-                h('td', {}, String(p.sessions_30d)), h('td', {}, ret), h('td', {}, hold),
-                h('td', {}, h('div', { class: 'row' },
+              return h('tr', {}, h('td', { 'data-label': 'Practice' }, h('div', {}, p.name, h('div', { class: 'small muted mono' }, p.id))),
+                h('td', { 'data-label': 'Status' }, status), h('td', { 'data-label': 'Staff' }, String(p.staff_count)),
+                h('td', { 'data-label': 'Sessions (30d)' }, String(p.sessions_30d)), h('td', { 'data-label': 'Retention (days)' }, ret),
+                h('td', { 'data-label': 'Legal hold' }, h('div', {}, hold)),
+                h('td', { 'data-label': 'Actions' }, h('div', { class: 'row' },
                   h('button', { type: 'button', class: 'small', onclick: async () => {
                     try { await api(`/practices/${p.id}`, { method: 'PUT', body: { status: status.value, retentionDays: ret.value, legalHold: hold.checked } }); toast('Saved.'); }
                     catch (e) { toast(e.message, 6000); }
@@ -209,7 +211,7 @@
             try { await api('/break-glass', { method: 'POST', body: { practiceId: bgPractice.value, reason: bgReason.value, durationMinutes: bgDur.value } }); toast('Request submitted for approval.'); main(); }
             catch (ex) { toast(ex.message, 6000); }
           } }, h('div', { class: 'row' }, bgPractice, h('label', {}, 'Minutes ', bgDur)), h('label', {}, 'Reason (support ticket, scope)', bgReason), h('button', { type: 'submit' }, 'Request access')),
-          grants.length ? h('table', {}, h('thead', {}, h('tr', {}, ['Practice', 'Requested by', 'Reason', 'Status', 'Expires', ''].map((t) => h('th', {}, t)))),
+          grants.length ? h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Practice', 'Requested by', 'Reason', 'Status', 'Expires', ''].map((t) => h('th', {}, t)))),
             h('tbody', {}, grants.map((g) => h('tr', {}, h('td', {}, g.practice_name), h('td', {}, g.requested_by_name), h('td', { class: 'small' }, g.reason),
               h('td', {}, g.status, g.approved_by_name ? ` (${g.approved_by_name})` : ''), h('td', {}, fmt(g.expires_at)),
               h('td', {}, h('div', { class: 'row' },
@@ -217,7 +219,7 @@
                   h('button', { type: 'button', class: 'small', onclick: async () => { try { await api(`/break-glass/${g.id}/approve`, { method: 'POST', body: {} }); main(); } catch (e) { toast(e.message); } } }, 'Approve'),
                   h('button', { type: 'button', class: 'small secondary', onclick: async () => { await api(`/break-glass/${g.id}/deny`, { method: 'POST', body: {} }); main(); } }, 'Deny')] : null,
                 g.status === 'approved' && g.requested_by === me.id ? h('button', { type: 'button', class: 'small danger', onclick: () => breakGlassView(g, bgOut) }, 'View (audited)') : null,
-                g.status === 'approved' ? h('button', { type: 'button', class: 'small secondary', onclick: async () => { await api(`/break-glass/${g.id}/revoke`, { method: 'POST', body: {} }); main(); } }, 'Revoke') : null)))))) : null,
+                g.status === 'approved' ? h('button', { type: 'button', class: 'small secondary', onclick: async () => { await api(`/break-glass/${g.id}/revoke`, { method: 'POST', body: {} }); main(); } }, 'Revoke') : null))))))) : null,
           bgOut),
         h('section', { class: 'card' }, h('h2', {}, 'Platform administrators'), addAdminForm())));
   }
@@ -247,9 +249,9 @@
     try {
       const r = await api(`/break-glass/${g.id}/sessions`);
       out.replaceChildren(h('div', { class: 'notice danger' }, `Break-glass view — expires ${fmt(r.grant.expiresAt)}`),
-        h('table', {}, h('thead', {}, h('tr', {}, ['Patient', 'Status', 'Questions', 'Created', 'Chief complaint'].map((t) => h('th', {}, t)))),
+        h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['Patient', 'Status', 'Questions', 'Created', 'Chief complaint'].map((t) => h('th', {}, t)))),
           h('tbody', {}, r.sessions.map((s) => h('tr', {}, h('td', {}, s.patient_name), h('td', {}, s.status), h('td', {}, String(s.questions_answered)),
-            h('td', {}, fmt(s.created_at)), h('td', {}, s.summary?.chief_complaint || '—'))))));
+            h('td', {}, fmt(s.created_at)), h('td', {}, s.summary?.chief_complaint || '—')))))));
     } catch (e) { toast(e.message, 6000); }
   }
 

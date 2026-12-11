@@ -448,6 +448,9 @@ create table if not exists clinical.intake_responses (
   unique (session_id, idempotency_key)
 );
 create index if not exists responses_session_idx on clinical.intake_responses (session_id, submitted_at);
+-- Multi-select multiple-choice questions ("choose all that apply").
+alter table clinical.intake_questions add column if not exists multi_select boolean not null default false;
+alter table clinical.intake_responses add column if not exists selected_options jsonb;
 
 create table if not exists clinical.clinical_summaries (
   id uuid primary key default gen_random_uuid(),

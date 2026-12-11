@@ -134,6 +134,7 @@ export async function decideNext(ctx) {
     record.validationStatus = 'valid';
     const question = {
       text: q.text.trim(), type: q.type, options: q.type === 'multiple_choice' ? q.options.map((o) => o.trim()) : [],
+      multi_select: q.type === 'multiple_choice' && q.multi_select === true,
       allow_other_text: q.allow_other_text, other_text_required: q.other_text_required, category: q.category,
     };
     return { decision: { action: 'ask', question, source: 'ai', aiConcern, uncertainties }, interactions, incidents };

@@ -304,3 +304,76 @@ test('the AI provider only ever receives de-identified answers; clinicians see t
   assert.equal(d.questionHistory[0].answers[0].value, original);
   assert.equal(d.flags.redaction, true);
 });
+
+// ── Multi-select questions ("choose all that apply") ──
+function multiProvider() {
+  const q = { action: 'ask', complaint_type: 'clinical',
+    question: { text: 'Which of these other symptoms have you had with your cough?', type: 'multiple_choice',
+      options: ['Fever', 'Sore throat', 'Runny nose', 'None of these', 'Other'], multi_select: true,
+      allow_other_text: true, other_text_required: true, category: 'associated_symptoms' },
+    covered_categories: [], sufficient_information: false, safety: { warning_detected: false, concern: null }, uncertainties: [] };
+  return { name: 'test', model: 'test/multi', nextQuestion: async () => ({ raw: JSON.stringify(q), usage: {} }),
+    summarize: (m) => new MockProvider().summarize(m) };
+}
+
+test('multi-select: several choices are saved together; exclusive and unlisted choices are refused', async () => {
+  setProvider(multiProvider());
+  const s = await createIntake(fdA, { name: 'Casey Multi' });
+  const p = await patientStart(s.token, s.last4);
+  let st = await state(p);
+  st = (await answerCurrent(p, st, { value: 'Cough for a week' })).body;
+  while (st.status === 'thinking') st = await state(p);
+  assert.equal(st.status, 'question');
+  assert.equal(st.question.multiSelect, true);
+  const qid = st.question.id;
+  const send = (body) => p.post('/api/patient/answer', { questionId: qid, idempotencyKey: idem(), ...body });
+
+  let r = await send({ values: ['Fever', 'None of these'] });
+  assert.equal(r.status, 400);
+  assert.match(r.body.message, /cannot be combined/);
+  assert.equal((await send({ values: ['Fever', 'Headache'] })).status, 400);
+  assert.equal((await send({ values: [] })).status, 400);
+  assert.equal((await send({ values: ['Fever', 'Other'] })).body.error, 'other_text_required');
+
+  r = await send({ values: ['Runny nose', 'Fever', 'Fever'] });
+  assert.equal(r.status, 200);
+  const after = r.body.answered.find((a) => a.id === qid);
+  assert.deepEqual(after.answer.values, ['Fever', 'Runny nose']); // de-duplicated, in the order shown
+  assert.equal(after.answer.value, 'Fever; Runny nose');
+
+  const detail = (await nurseA.get(`/api/clinical/sessions/${s.sessionId}`)).body;
+  const h = detail.questionHistory.find((x) => x.number === 2 || x.questionNumber === 2) || detail.questionHistory[1];
+  assert.match(JSON.stringify(h), /Fever; Runny nose/);
+});
+
+test('multi-select: a single value (older clients) is accepted; single-choice questions still take one value', async () => {
+  setProvider(multiProvider());
+  const s = await createIntake(fdA, { name: 'Casey Single' });
+  const p = await patientStart(s.token, s.last4);
+  let st = await state(p);
+  st = (await answerCurrent(p, st, { value: 'Cough for a week' })).body;
+  while (st.status === 'thinking') st = await state(p);
+  const r = await answerCurrent(p, st, { value: 'None of these' });
+  assert.equal(r.status, 200);
+
+  setProvider(new MockProvider());
+  const s2 = await createIntake(fdA, { name: 'Casey Radio' });
+  const p2 = await patientStart(s2.token, s2.last4);
+  let st2 = await state(p2);
+  st2 = (await answerCurrent(p2, st2, { value: 'Headache for two days' })).body;
+  while (st2.status === 'thinking') st2 = await state(p2);
+  assert.equal(st2.question.multiSelect, false); // onset is single choice
+  assert.equal((await answerCurrent(p2, st2, { value: st2.question.options[0] })).status, 200);
+});
+
+test('clinical list: "today only" uses the practice timezone', async () => {
+  const s = await createIntake(fdA, { name: 'Dana Today' });
+  const today = (await nurseA.get('/api/clinical/sessions?today=1')).body;
+  assert.ok(today.some((r) => r.id === s.sessionId));
+  const old = (await nurseA.get('/api/clinical/sessions?from=2020-01-01&to=2020-01-02')).body;
+  assert.ok(!old.some((r) => r.id === s.sessionId));
+  // a date range that includes today still finds it
+  const d = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const range = (await nurseA.get(`/api/clinical/sessions?from=${d}&to=${d}`)).body;
+  assert.ok(range.some((r) => r.id === s.sessionId));
+});

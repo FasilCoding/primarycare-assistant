@@ -43,6 +43,9 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
 .field { margin-bottom: 1rem; }
 .hint { font-size: .9rem; color: var(--muted); margin-top: .25rem; }
 .error-text { color: var(--danger); font-weight: 600; }
+.warn-text { color: var(--warn); font-weight: 600; }
+.today-filter { align-items: center; min-height: 44px; white-space: nowrap; }
+input[aria-invalid=true] { border-color: var(--danger); }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.25rem; }
 .notice { border-radius: var(--radius); padding: .8rem 1rem; border-left: 6px solid; margin: .75rem 0; }
@@ -81,8 +84,56 @@ input:focus, select:focus, textarea:focus { border-color: var(--primary); }
 nav.tabs { display: flex; gap: .25rem; flex-wrap: wrap; padding: .5rem 1rem 0; background: #fff; border-bottom: 1px solid var(--border); }
 nav.tabs button { background: none; color: var(--text); border: none; border-bottom: 4px solid transparent; border-radius: 0; font-weight: 600; }
 nav.tabs button[aria-selected=true] { border-bottom-color: var(--primary); color: var(--primary); }
-main.staff { padding: 1rem; max-width: 1280px; margin: 0 auto; }
+main.staff { padding: 1rem 1rem 3rem; max-width: 1280px; margin: 0 auto; }
+/* Breathing room between the main sections of every staff page. */
+main.staff > * + * { margin-top: 1.75rem; }
+.card > h2:first-child, .card > :first-child > h2:first-child { margin-top: 0; }
+.card h3 { margin-top: 1.5rem; }
+.grid-main-side { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 1.25rem; align-items: start; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.5rem; align-items: start; max-width: 880px; }
+.form-grid .span-all { grid-column: 1 / -1; }
+/* Single inputs in inline forms (invite staff, find patient) keep a sensible width. */
+.card form.row > input:not([type=checkbox]) { flex: 1 1 240px; max-width: 420px; }
+@media (max-width: 760px) { .grid-main-side, .form-grid { grid-template-columns: 1fr; } }
 table { width: 100%; border-collapse: collapse; background: #fff; }
+.card, .grid2 > * { min-width: 0; }
+.table-wrap { overflow-x: auto; max-width: 100%; }
+/* Wide data tables become stacked cards on narrow screens: .responsive below 760px,
+   .responsive.wide (many columns) below 1024px. Cells get data-label from the headings (ui.js). */
+@media (max-width: 760px) {
+  table.responsive thead { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+  table.responsive, table.responsive tbody, table.responsive tr, table.responsive td { display: block; width: 100%; }
+  table.responsive tr { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: .75rem; padding: .25rem 0; }
+  table.responsive td { display: grid; grid-template-columns: minmax(7.5rem, 38%) minmax(0, 1fr); column-gap: .75rem; row-gap: 0; align-content: start;
+    border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+  table.responsive td:last-child { border-bottom: none; }
+  table.responsive td::before { content: attr(data-label); grid-column: 1; grid-row: 1 / span 20;
+    font-weight: 700; font-size: .9rem; color: var(--muted); overflow-wrap: break-word;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  table.responsive td:not([data-label])::before, table.responsive td[data-label=""]::before { content: none; }
+  table.responsive td:not([data-label]), table.responsive td[data-label=""] { display: block; }
+  table.responsive td > * { grid-column: 2; }
+  table.responsive td > span, table.responsive td > button { justify-self: start; }
+  table.responsive td input[type=number] { max-width: 8rem; }
+  table.responsive td .row { flex-wrap: wrap; }
+}
+@media (max-width: 1024px) {
+  table.responsive.wide thead { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+  table.responsive.wide, table.responsive.wide tbody, table.responsive.wide tr, table.responsive.wide td { display: block; width: 100%; }
+  table.responsive.wide tr { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: .75rem; padding: .25rem 0; }
+  table.responsive.wide td { display: grid; grid-template-columns: minmax(7.5rem, 38%) minmax(0, 1fr); column-gap: .75rem; row-gap: 0; align-content: start;
+    border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+  table.responsive.wide td:last-child { border-bottom: none; }
+  table.responsive.wide td::before { content: attr(data-label); grid-column: 1; grid-row: 1 / span 20;
+    font-weight: 700; font-size: .9rem; color: var(--muted); overflow-wrap: break-word;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  table.responsive.wide td:not([data-label])::before, table.responsive.wide td[data-label=""]::before { content: none; }
+  table.responsive.wide td:not([data-label]), table.responsive.wide td[data-label=""] { display: block; }
+  table.responsive.wide td > * { grid-column: 2; }
+  table.responsive.wide td > span, table.responsive.wide td > button { justify-self: start; }
+  table.responsive.wide td input[type=number] { max-width: 8rem; }
+  table.responsive.wide td .row { flex-wrap: wrap; }
+}
 th, td { text-align: left; padding: .55rem .6rem; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { background: #eef1f4; font-size: .9rem; }
 tr.alert-row { background: var(--danger-bg); }
@@ -92,7 +143,7 @@ tr.alert-row { background: var(--danger-bg); }
 .badge.danger { background: var(--danger-bg); color: var(--danger); border-color: var(--danger); }
 .badge.info { background: var(--info-bg); color: var(--primary); border-color: var(--primary); }
 .badge.neutral { background: #eef1f4; color: var(--muted); border-color: var(--border); }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1rem; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.25rem; }
 .summary-grid { display: grid; grid-template-columns: 200px 1fr; gap: .35rem 1rem; }
 .summary-grid dt { font-weight: 700; } .summary-grid dd { margin: 0; }
 .ai-block { background: var(--ai-bg); border: 2px dashed var(--ai-border); border-radius: var(--radius); padding: .75rem 1rem; }
@@ -109,7 +160,8 @@ dialog::backdrop { background: rgba(0,0,0,.45); }
 .qr svg { width: 260px; height: 260px; }
 .toast { position: fixed; bottom: 1rem; right: 1rem; background: #12263f; color: #fff; padding: .75rem 1rem; border-radius: var(--radius); z-index: 50; max-width: 420px; }
 .login { max-width: 420px; margin: 3rem auto; }
-.kv { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; }
+.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25rem 1rem; }
+.kv > * { overflow-wrap: anywhere; }
 pre.export { white-space: pre-wrap; background: #fff; border: 1px solid var(--border); padding: 1rem; border-radius: var(--radius); }
 @media print {
   .topbar, nav.tabs, .no-print, .alert-banner, .billing-banner, button { display: none !important; }
@@ -118,3 +170,9 @@ pre.export { white-space: pre-wrap; background: #fff; border: 1px solid var(--bo
 }
 
 .big-number { font-size: 2.5rem; font-weight: 700; line-height: 1; margin: 0; }
+
+/* Phones: summary labels sit above their values. Keep after the base .summary-grid rule. */
+@media (max-width: 600px) {
+  .summary-grid { grid-template-columns: 1fr; gap: .1rem; }
+  .summary-grid dd { margin-bottom: .6rem; }
+}

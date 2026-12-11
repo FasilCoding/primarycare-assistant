@@ -5,7 +5,7 @@ import { hmac, randomToken, safeEqual, decrypt } from '../lib/crypto.js';
 import { audit } from '../lib/audit.js';
 import { badRequest, conflict, HttpError, log } from '../lib/http.js';
 import { evaluate, responseText, instructionFor, alertTypeFor } from '../safety/engine.js';
-import { detectInjection } from '../ai/validate.js';
+import { detectInjection, EXCLUSIVE_OPTION } from '../ai/validate.js';
 import { decideNext } from '../ai/engine.js';
 import { notify } from './notifications.js';
 import { TERMINAL, terminateInTx, expireSession } from './sessions.js';
@@ -149,6 +149,7 @@ const TERMINAL_VIEW = {
 
 function questionView(q) {
   return { id: q.id, number: q.question_number, text: q.text, type: q.type, options: q.options || [],
+    multiSelect: q.type === 'multiple_choice' && q.multi_select === true,
     allowOtherText: q.allow_other_text, otherTextRequired: q.other_text_required, isInitial: q.question_number === 1 };
 }
 
@@ -167,11 +168,14 @@ export async function getState(pc, { generate = true } = {}) {
     const s = await q.one(`select * from clinical.intake_sessions where id = $1`, [pc.sessionId]);
     const brand = await practiceBranding(q, pc.practiceId);
     const qs = await q(`select * from clinical.intake_questions where session_id = $1 order by question_number`, [pc.sessionId]);
-    const rs = await q(`select question_id, response_value, additional_text, declined from clinical.intake_responses
+    const rs = await q(`select question_id, response_value, additional_text, declined, selected_options from clinical.intake_responses
                         where session_id = $1 and is_current`, [pc.sessionId]);
     const byQ = new Map(rs.map((r) => [r.question_id, r]));
-    const answered = qs.filter((x) => byQ.has(x.id)).map((x) => ({ ...questionView(x),
-      answer: { value: byQ.get(x.id).response_value, additionalText: byQ.get(x.id).additional_text, declined: byQ.get(x.id).declined } }));
+    const answered = qs.filter((x) => byQ.has(x.id)).map((x) => {
+      const r = byQ.get(x.id);
+      return { ...questionView(x), answer: { value: r.response_value, values: r.selected_options || null,
+        additionalText: r.additional_text, declined: r.declined } };
+    });
     const pending = qs.find((x) => !byQ.has(x.id));
     const base = { practice: { name: brand.name, logoUrl: brand.logo_url }, maxQuestions: config.session.maxQuestions,
       questionsAnswered: s.questions_answered };
@@ -221,6 +225,7 @@ function validateAnswer(question, input) {
     if (v.length < 1 || v.length > 1000) throw badRequest('validation_error', 'Please type an answer (up to 1,000 characters).');
     return { value: v, additional: null, declined: false };
   }
+  if (question.multi_select) return validateMulti(question, input, additional);
   const v = String(input.value ?? '');
   if (!(question.options || []).includes(v)) throw badRequest('validation_error', 'Please choose one of the options.');
   if (/^other$/i.test(v) && question.other_text_required && !additional) {
@@ -230,6 +235,27 @@ function validateAnswer(question, input) {
     return { value: v, additional: null, declined: false };
   }
   return { value: v, additional, declined: false };
+}
+
+/** "Choose all that apply": one or more listed options; exclusive ones ("None of these") stand alone. */
+function validateMulti(question, input, additional) {
+  const raw = Array.isArray(input.values) ? input.values : (input.value != null && input.value !== '' ? [input.value] : []);
+  const picked = [...new Set(raw.map((x) => String(x)))];
+  const options = question.options || [];
+  if (!picked.length) throw badRequest('validation_error', 'Please choose at least one option.');
+  if (picked.some((x) => !options.includes(x))) throw badRequest('validation_error', 'Please choose from the listed options.');
+  const exclusive = picked.filter((x) => EXCLUSIVE_OPTION.test(x));
+  if (exclusive.length && picked.length > 1) {
+    throw badRequest('validation_error', `"${exclusive[0]}" cannot be combined with other choices.`);
+  }
+  // Keep the order the options were shown in.
+  const values = options.filter((o) => picked.includes(o));
+  const hasOther = values.some((x) => /^other$/i.test(x));
+  if (hasOther && question.other_text_required && !additional) {
+    throw badRequest('other_text_required', 'Please describe your answer for "Other".');
+  }
+  const keepText = additional && (question.allow_other_text || hasOther);
+  return { value: values.join('; '), values, additional: keepText ? additional : null, declined: false };
 }
 
 /** Submit (or revise) an answer. Idempotent by key (§7.1, §16.5). */
@@ -254,10 +280,10 @@ export async function submitAnswer(pc, input, meta) {
 
     if (current) await q(`update clinical.intake_responses set is_current = false where id = $1`, [current.id]);
     const resp = await q.one(`insert into clinical.intake_responses (practice_id, session_id, question_id, response_value, additional_text,
-                                declined, revision, supersedes_id, idempotency_key)
-                              values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
+                                declined, revision, supersedes_id, idempotency_key, selected_options)
+                              values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
     [pc.practiceId, pc.sessionId, question.id, ans.value, ans.additional, ans.declined, current ? current.revision + 1 : 1,
-      current?.id || null, key]);
+      current?.id || null, key, ans.values ? JSON.stringify(ans.values) : null]);
     const count = await q.one(`select count(distinct question_id)::int as n from clinical.intake_responses where session_id = $1 and is_current`, [pc.sessionId]);
     const newStatus = s.status === 'started' ? 'in_progress' : s.status;
     await q(`update clinical.intake_sessions set status = $2, questions_answered = $3, last_activity_at = now(), version = version + 1
@@ -364,10 +390,10 @@ export async function generateNext(practiceId, sessionId) {
       if (n > config.session.maxQuestions) return;
       const qq = decision.question;
       await q(`insert into clinical.intake_questions (practice_id, session_id, question_number, text, type, options, allow_other_text,
-                 other_text_required, category, ai_generated, source, prompt_version)
-               values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) on conflict (session_id, question_number) do nothing`,
+                 other_text_required, category, ai_generated, source, prompt_version, multi_select)
+               values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) on conflict (session_id, question_number) do nothing`,
       [practiceId, sessionId, n, qq.text, qq.type, JSON.stringify(qq.options || []), !!qq.allow_other_text, !!qq.other_text_required,
-        qq.category, decision.source === 'ai', decision.source, config.ai.promptVersion]);
+        qq.category, decision.source === 'ai', decision.source, config.ai.promptVersion, qq.type === 'multiple_choice' && qq.multi_select === true]);
       await q(`update clinical.intake_sessions set version = version + 1, ai_model = coalesce(ai_model, $2), prompt_version = $3,
                  needs_staff_help = false where id = $1`, [sessionId, model, config.ai.promptVersion]);
       if (decision.source === 'fallback') {

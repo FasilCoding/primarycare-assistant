@@ -8,7 +8,8 @@
     "test": "node --test --test-concurrency=1 \"test/**/*.test.js\"",
     "seed:demo": "node scripts/seed-demo.js",
     "totp": "node scripts/totp.js",
-    "eval": "node scripts/eval.js"
+    "eval": "node scripts/eval.js",
+    "ai:check": "node scripts/ai-check.js"
   },
   "description": "AI-assisted primary care patient intake (SRS v2.1 MVP)",
   "dependencies": {

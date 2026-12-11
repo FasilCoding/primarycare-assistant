@@ -13,11 +13,12 @@ export const CATEGORIES = ['onset', 'duration', 'severity', 'location', 'frequen
 const questionWire = {
   type: 'object',
   additionalProperties: false,
-  required: ['text', 'type', 'options', 'allow_other_text', 'other_text_required', 'category'],
+  required: ['text', 'type', 'options', 'multi_select', 'allow_other_text', 'other_text_required', 'category'],
   properties: {
     text: { type: 'string' },
     type: { type: 'string', enum: ['multiple_choice', 'free_text'] },
     options: { type: 'array', items: { type: 'string' } },
+    multi_select: { type: 'boolean' },
     allow_other_text: { type: 'boolean' },
     other_text_required: { type: 'boolean' },
     category: { type: 'string', enum: CATEGORIES },
@@ -44,6 +45,8 @@ export const AI_QUESTION_WIRE = {
 
 const questionStrict = {
   ...questionWire,
+  // Older outputs and providers may omit multi_select; it then defaults to single choice.
+  required: questionWire.required.filter((k) => k !== 'multi_select'),
   properties: {
     ...questionWire.properties,
     text: { type: 'string', minLength: 10, maxLength: 300 },

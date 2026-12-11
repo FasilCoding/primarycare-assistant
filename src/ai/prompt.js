@@ -66,6 +66,13 @@ Do not include "Prefer not to answer"; the application always offers it.
 Set allow_other_text to true to allow optional free-text clarification.
 Set other_text_required to true only when an "Other" option needs explanation.
 Do not exceed 7 options. For free_text questions, options must be an empty array.
+Set multi_select to true when more than one choice can be true at the same time,
+such as "Which of these other symptoms have you had?" or "What have you tried so far?".
+Phrase those questions so that choosing several answers makes sense, and include an
+exclusive choice such as "None of these" when appropriate.
+Set multi_select to false when exactly one answer applies: timing (onset, duration),
+severity, frequency, progression, yes/no questions, and scales.
+For free_text questions, multi_select must be false.
 
 SAFETY
 - Use clinician-approved emergency screening rules.

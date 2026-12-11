@@ -112,6 +112,7 @@ class MockProvider {
         safety: { warning_detected: false, concern: null }, uncertainties: [] }
       : { action: 'ask', complaint_type: 'clinical',
         question: { text: next.text.replace('{topic}', topicOf(complaint)), type: next.type, options: next.options,
+          multi_select: ['associated_symptoms', 'prior_actions'].includes(next.category),
           allow_other_text: next.type === 'multiple_choice', other_text_required: next.options.includes('Other'), category: next.category },
         covered_categories: [...covered].filter((c) => c !== 'reason_for_visit'), sufficient_information: false,
         safety: { warning_detected: false, concern: null }, uncertainties: [] };

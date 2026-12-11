@@ -3,7 +3,7 @@
 // UI here is convenience only (§3.2).
 (() => {
   'use strict';
-  const { h, makeApi, toast, fmt, time, svgNode, dialog, confirmDialog, beep } = window.UI;
+  const { h, makeApi, toast, fmt, time, svgNode, dialog, confirmDialog, beep, phoneMask, usPhoneProblem } = window.UI;
   const root = document.getElementById('root');
   let me = null;
   let csrf = null;
@@ -244,7 +244,7 @@
 
     async function load() {
       const rows = await api(`/staff/sessions?scope=${scope}`, { background: true });
-      listEl.replaceChildren(rows.length ? h('table', {},
+      listEl.replaceChildren(rows.length ? h('table', { class: 'responsive wide' },
         h('thead', {}, h('tr', {}, ['Patient', 'Phone', 'Status', 'SMS', 'Questions', 'Created', 'Expires', 'Last activity', 'Actions'].map((t) => h('th', { scope: 'col' }, t)))),
         h('tbody', {}, rows.map((r) => h('tr', { class: r.alertOpen ? 'alert-row' : '' },
           h('td', {}, r.patientName, h('div', { class: 'small muted mono' }, r.ref)),
@@ -306,22 +306,42 @@
 
   function newPatientForm(settings, onCreated) {
     const name = h('input', { type: 'text', id: 'pname', maxlength: '100', autocomplete: 'off' });
-    const phone = h('input', { type: 'tel', id: 'pphone', autocomplete: 'off', placeholder: '(555) 123-4567' });
+    const phone = phoneMask(h('input', { type: 'tel', id: 'pphone', autocomplete: 'off', placeholder: '(555) 123-4567' }));
     const readback = h('span', { class: 'mono' });
     const rb = h('input', { type: 'checkbox', id: 'readback' });
     const consent = h('input', { type: 'checkbox', id: 'consent' });
     const dob = h('input', { type: 'date', id: 'pdob' });
     const err = h('p', { class: 'error-text hidden', role: 'alert' });
-    phone.addEventListener('input', () => { readback.textContent = formatPhone(phone.value); rb.checked = false; });
+    const phoneMsg = h('p', { class: 'hint error-text hidden', id: 'pphone-msg', role: 'status' });
+    const rbMsg = h('p', { class: 'hint warn-text hidden', id: 'readback-msg', role: 'status' });
+    phone.setAttribute('aria-describedby', 'pphone-msg');
+    const checkPhone = (final) => {
+      const problem = usPhoneProblem(phone.value);
+      const show = problem && (problem !== 'incomplete' || (final && phone.value.trim()));
+      phoneMsg.textContent = problem === 'incomplete' ? 'Enter all 10 digits of the mobile number.' : (problem || '');
+      phoneMsg.classList.toggle('hidden', !show);
+      phone.setAttribute('aria-invalid', show ? 'true' : 'false');
+      return !problem;
+    };
+    phone.addEventListener('input', () => {
+      readback.textContent = formatPhone(phone.value);
+      checkPhone(false);
+      // A changed number must be read back again; say so instead of silently unticking.
+      if (rb.checked) { rb.checked = false; rbMsg.textContent = 'The number changed. Read it back to the patient again, then tick this box.'; rbMsg.classList.remove('hidden'); }
+    });
+    phone.addEventListener('blur', () => checkPhone(true));
+    rb.addEventListener('change', () => { if (rb.checked) rbMsg.classList.add('hidden'); });
     const submit = async (override = false) => {
       err.classList.add('hidden');
+      if (!checkPhone(true)) { phone.focus(); return; }
       try {
         const out = await api('/staff/sessions', { method: 'POST', body: { name: name.value, phone: phone.value, smsConsent: consent.checked,
           readBackConfirmed: rb.checked, dob: settings.verificationMode === 'last4_dob' ? dob.value : undefined, overrideDuplicate: override } });
         if (out.optedOut) toast('This number opted out of texts (STOP). Use the QR code to start the intake.', 8000);
         else if (out.sms?.status === 'failed') toast(`Text failed: ${out.sms.error_message || out.sms.error_code}. Retry or use the QR code.`, 8000);
         else toast('Intake link sent.');
-        name.value = ''; phone.value = ''; readback.textContent = ''; rb.checked = false; consent.checked = false; dob.value = '';
+        name.value = ''; phone.value = ''; phone.dataset.prev = ''; readback.textContent = ''; rb.checked = false; consent.checked = false; dob.value = '';
+        phoneMsg.classList.add('hidden'); rbMsg.classList.add('hidden'); phone.setAttribute('aria-invalid', 'false');
         onCreated();
       } catch (e) {
         if (e.status === 409 && e.data?.error === 'duplicate_active_session') {
@@ -334,22 +354,33 @@
     return h('form', { class: 'card', onsubmit: (e) => { e.preventDefault(); submit(false); } },
       h('h2', {}, 'New Patient Intake'),
       h('div', { class: 'field' }, h('label', { for: 'pname' }, 'Patient full name'), name),
-      h('div', { class: 'field' }, h('label', { for: 'pphone' }, 'Mobile phone number (US)'), phone),
+      h('div', { class: 'field' }, h('label', { for: 'pphone' }, 'Mobile phone number (US)'), phone, phoneMsg),
       h('div', { class: 'field' }, h('p', { class: 'hint' }, 'Read back to patient: ', readback),
-        h('label', { class: 'check', for: 'readback' }, rb, h('span', {}, 'I read the number back and the patient confirmed it.'))),
+        h('label', { class: 'check', for: 'readback' }, rb, h('span', {}, 'I read the number back and the patient confirmed it.')), rbMsg),
       settings.verificationMode === 'last4_dob' ? h('div', { class: 'field' }, h('label', { for: 'pdob' }, 'Date of birth (identity verification only)'), dob) : null,
       h('div', { class: 'field' }, h('label', { class: 'check', for: 'consent' }, consent, h('span', {}, 'The patient agreed to receive the intake text message.'))),
       err, h('button', { type: 'submit' }, 'Send Intake Link'));
   }
 
   // ── Clinical ──
-  const filters = { status: '', q: '', review: '', reviewer: '', from: '', to: '' };
+  const filters = { status: '', q: '', review: '', reviewer: '', from: '', to: '', today: '' };
 
   async function clinicalList(main) {
     const listEl = h('div');
     const inp = (k, attrs) => h('input', { ...attrs, value: filters[k], oninput: (e) => { filters[k] = e.target.value; debounce(load); } });
     const sel = (k, opts, label) => h('select', { 'aria-label': label, onchange: (e) => { filters[k] = e.target.value; load(); } },
       opts.map(([v, l]) => h('option', { value: v, selected: filters[k] === v }, l)));
+    // "Today only" uses the practice's timezone (server side) and replaces the date range while ticked.
+    const fromLabel = h('label', { class: 'small' }, 'From ', inp('from', { type: 'date' }));
+    const toLabel = h('label', { class: 'small' }, 'To ', inp('to', { type: 'date' }));
+    const syncDates = () => [fromLabel, toLabel].forEach((l) => {
+      l.classList.toggle('muted', !!filters.today);
+      l.querySelector('input').disabled = !!filters.today;
+    });
+    const todayCb = h('input', { type: 'checkbox', id: 'f-today', checked: !!filters.today,
+      onchange: (e) => { filters.today = e.target.checked ? '1' : ''; syncDates(); load(); } });
+    const todayBox = h('label', { class: 'check today-filter', for: 'f-today' }, todayCb, h('span', {}, 'Today only'));
+    syncDates();
     main.replaceChildren(
       h('div', { class: 'row no-print' },
         inp('q', { type: 'search', placeholder: 'Search patient name', 'aria-label': 'Search patient name' }),
@@ -357,13 +388,14 @@
           ['stopped_emergency', 'Emergency'], ['stopped_by_patient', 'Ended by patient'], ['expired', 'Expired'], ['cancelled', 'Cancelled']], 'Status'),
         sel('review', [['', 'Any review status'], ['awaiting_review', 'Awaiting review'], ['reviewed', 'Reviewed'], ['follow_up_required', 'Follow-up required']], 'Review status'),
         inp('reviewer', { type: 'search', placeholder: 'Reviewer', 'aria-label': 'Reviewer' }),
-        h('label', { class: 'small' }, 'From ', inp('from', { type: 'date' })), h('label', { class: 'small' }, 'To ', inp('to', { type: 'date' }))),
+        todayBox, fromLabel, toLabel),
       listEl);
     async function load() {
-      const qs = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString();
+      const active = Object.entries(filters).filter(([k, v]) => v && !(filters.today && (k === 'from' || k === 'to')));
+      const qs = new URLSearchParams(active).toString();
       const rows = await api(`/clinical/sessions?${qs}`, { background: true });
-      listEl.replaceChildren(rows.length ? h('table', {},
-        h('thead', {}, h('tr', {}, ['Patient', 'Status', 'Questions', 'Summary', 'Review', 'Created', ''].map((t) => h('th', { scope: 'col' }, t)))),
+      listEl.replaceChildren(rows.length ? h('table', { class: 'responsive' },
+        h('thead', {}, h('tr', {}, ['Patient', 'Status', 'Questions', 'Summary', 'Review', 'Created', 'Actions'].map((t) => h('th', { scope: 'col' }, t)))),
         h('tbody', {}, rows.map((r) => h('tr', { class: r.alertsActive ? 'alert-row' : '' },
           h('td', {}, r.patientName, h('div', { class: 'small muted mono' }, r.ref)),
           h('td', {}, badge(r.status), r.alertsActive ? h('div', {}, h('span', { class: 'badge danger' }, `${r.alertsActive} active alert`)) : null,
@@ -374,7 +406,7 @@
           h('td', {}, r.reviewStatus ? h('span', { class: `badge ${r.reviewStatus === 'reviewed' ? 'ok' : r.reviewStatus === 'follow_up_required' ? 'warn' : 'info'}` }, r.reviewStatus.replace(/_/g, ' ')) : '—',
             r.reviewedBy ? h('div', { class: 'small' }, r.reviewedBy) : null),
           h('td', {}, fmt(r.createdAt)),
-          h('td', {}, h('button', { type: 'button', class: 'small', onclick: () => openDetail(r.id) }, 'Open')))))) : h('p', { class: 'muted' }, 'No sessions match.'));
+          h('td', {}, h('button', { type: 'button', class: 'small', onclick: () => openDetail(r.id) }, 'Open')))))) : h('p', { class: 'muted' }, filters.today ? 'No intakes today match these filters.' : 'No sessions match.'));
     }
     refreshers.clinical = load;
     load();
@@ -469,7 +501,7 @@
       h('section', { class: 'card' },
         h('details', { open: !sm }, h('summary', {}, h('strong', {}, 'Original questions and answers')),
           d.questionHistory.length ? h('ol', {}, d.questionHistory.map((qq) => h('li', {},
-            h('p', {}, h('strong', {}, qq.text), ' ', h('span', { class: 'badge neutral' }, qq.source === 'ai' ? 'AI question' : qq.source === 'fallback' ? 'Fallback question' : 'Fixed question')),
+            h('p', {}, h('strong', {}, qq.text), qq.multiSelect ? h('span', { class: 'small muted' }, ' (choose all that apply)') : null, ' ', h('span', { class: 'badge neutral' }, qq.source === 'ai' ? 'AI question' : qq.source === 'fallback' ? 'Fallback question' : 'Fixed question')),
             qq.answers.length ? qq.answers.map((a) => h('p', { class: a.current ? '' : 'muted small' },
               a.current ? '' : `Earlier answer (revision ${a.revision}): `, a.declined ? 'Prefer not to answer' : a.value, a.additionalText ? ` — “${a.additionalText}”` : '',
               h('span', { class: 'small muted' }, ` (${time(a.submittedAt)})`))) : h('p', { class: 'muted' }, 'Not answered')))) : h('p', { class: 'muted' }, 'No answers.'))),
@@ -532,7 +564,7 @@
       b.provider === 'dev' ? h('p', { class: 'small muted' }, 'Development payment simulator: no real charges.') : null,
       h('div', { class: 'row' }, h('button', { type: 'button', onclick: addCard }, b.paymentMethodReady ? 'Update payment method' : 'Add payment method')),
       b.invoices.length ? h('div', { class: 'stack' }, h('h3', {}, 'Invoices'),
-        h('table', {}, h('thead', {}, h('tr', {}, ['Cycle', 'Active patients', 'Amount', 'Status', ''].map((t) => h('th', {}, t)))),
+        h('table', { class: 'responsive' }, h('thead', {}, h('tr', {}, ['Cycle', 'Active patients', 'Amount', 'Status', 'Actions'].map((t) => h('th', {}, t)))),
           h('tbody', {}, b.invoices.map((i) => h('tr', {},
             h('td', {}, `${day(i.period_start)} – ${day(i.period_end)}`), h('td', {}, String(i.active_patients)), h('td', {}, money(i.amount_cents)),
             h('td', {}, i.status.replace('_', ' ') + (i.failure_reason ? ` — ${i.failure_reason}` : '')),
@@ -565,13 +597,16 @@
     const inviteEmail = h('input', { type: 'email', id: 'inv-email' });
     const roleBoxes = ['front_desk', 'nurse', 'physician', 'practice_admin'].map((r) => [r, h('input', { type: 'checkbox', value: r })]);
     const inviteOut = h('div');
-    const dsrPhone = h('input', { type: 'tel', id: 'dsr-phone', placeholder: 'Patient phone' });
+    const dsrPhone = phoneMask(h('input', { type: 'tel', id: 'dsr-phone', placeholder: 'Patient phone' }));
     const dsrOut = h('div');
 
     main.replaceChildren(
-      billingCard(bill),
-      h('div', { class: 'grid2' },
-        h('form', { class: 'card', onsubmit: async (e) => {
+      h('div', { class: 'grid-main-side' },
+        billingCard(bill),
+        h('section', { class: 'card stack' }, h('h2', {}, 'Patients'),
+          h('p', { class: 'big-number' }, String(bill.activePatients)),
+          h('p', {}, `patient${bill.activePatients === 1 ? '' : 's'} used the intake this billing cycle (${day(bill.periodStart)} – ${day(bill.periodEnd)}).`))),
+      h('form', { class: 'card', onsubmit: async (e) => {
           e.preventDefault();
           try {
             await api('/admin/settings', { method: 'PUT', body: { name: f.name.value, displayName: f.displayName.value, logoUrl: f.logoUrl.value, timezone: f.timezone.value,
@@ -579,17 +614,16 @@
             toast('Settings saved.');
           } catch (ex) { toast(ex.message, 6000); }
         } }, h('h2', {}, 'Practice settings'),
-        field('Practice name', f.name), field('Name shown to patients', f.displayName), field('Logo URL (https)', f.logoUrl), field('Timezone', f.timezone),
-        field('Link expiry (minutes)', f.expiry, '15–120 minutes. Fixed from when the link is sent.'), field('Identity verification', f.mode),
-        field('SMS sender', f.sms), h('label', { class: 'check', for: 'a-fd' }, f.fd, h('span', {}, 'Allow front desk to use “Patient called in”')),
-        field('Escalation contacts', f.esc, 'Phone numbers or emails for unacknowledged safety alerts (one per line). Messages contain no patient information.'),
+        h('div', { class: 'form-grid' },
+          field('Practice name', f.name), field('Name shown to patients', f.displayName), field('Logo URL (https)', f.logoUrl), field('Timezone', f.timezone),
+          field('Link expiry (minutes)', f.expiry, '15–120 minutes. Fixed from when the link is sent.'), field('Identity verification', f.mode),
+          field('SMS sender', f.sms),
+          h('div', { class: 'field' }, h('label', { class: 'check', for: 'a-fd' }, f.fd, h('span', {}, 'Allow front desk to use “Patient called in”'))),
+          h('div', { class: 'span-all' }, field('Escalation contacts', f.esc, 'Phone numbers or emails for unacknowledged safety alerts (one per line). Messages contain no patient information.'))),
         h('p', { class: 'small muted' }, `Data retention: ${s.retentionDays} days after an intake ends (set by the platform administrator).${s.legalHold ? ' Legal hold active.' : ''}`),
         h('button', { type: 'submit' }, 'Save settings')),
-        h('div', { class: 'card stack' }, h('h2', {}, 'Patients'),
-          h('p', { class: 'big-number' }, String(bill.activePatients)),
-          h('p', {}, `patient${bill.activePatients === 1 ? '' : 's'} used the intake this billing cycle (${day(bill.periodStart)} – ${day(bill.periodEnd)}).`))),
       h('section', { class: 'card' }, h('h2', {}, 'Staff'),
-        h('table', {}, h('thead', {}, h('tr', {}, ['Name', 'Email', 'Roles', 'MFA', 'Status', ''].map((t) => h('th', {}, t)))),
+        h('table', { class: 'responsive' }, h('thead', {}, h('tr', {}, ['Name', 'Email', 'Roles', 'MFA', 'Status', 'Actions'].map((t) => h('th', {}, t)))),
           h('tbody', {}, staff.staff.map((u) => {
             const boxes = ['front_desk', 'nurse', 'physician', 'practice_admin'].map((r) => h('label', { class: 'check small' },
               h('input', { type: 'checkbox', value: r, checked: u.roles.includes(r) }), r.replace('_', ' ')));
@@ -621,23 +655,39 @@
           e.preventDefault();
           try {
             const rows = await api(`/admin/patients?phone=${encodeURIComponent(dsrPhone.value)}`);
-            dsrOut.replaceChildren(rows.length ? h('table', {}, h('tbody', {}, rows.map((p) => h('tr', {}, h('td', {}, p.name), h('td', {}, p.maskedPhone),
+            dsrOut.replaceChildren(rows.length ? h('table', { class: 'responsive' },
+              h('thead', {}, h('tr', {}, ['Patient', 'Phone', 'Sessions', 'Actions'].map((t) => h('th', { scope: 'col' }, t)))), h('tbody', {}, rows.map((p) => h('tr', {}, h('td', {}, p.name), h('td', {}, p.maskedPhone),
               h('td', {}, `${p.sessions} sessions`), h('td', {}, h('div', { class: 'row' },
                 clinical() ? h('button', { type: 'button', class: 'small secondary', onclick: () => dsrAction(p, 'export') }, 'Export') : null,
                 h('button', { type: 'button', class: 'small secondary', onclick: () => dsrAction(p, 'correct') }, 'Correct identity'),
                 h('button', { type: 'button', class: 'small danger secondary', onclick: () => dsrAction(p, 'purge') }, 'Purge'))))))) : h('p', {}, 'No patient found.'));
           } catch (ex) { toast(ex.message, 6000); }
         } }, h('label', { for: 'dsr-phone', class: 'sr-only' }, 'Phone'), dsrPhone, h('button', { type: 'submit' }, 'Find patient')), dsrOut),
-      h('section', { class: 'card' }, h('h2', {}, 'Administrative change history'),
-        h('table', {}, h('thead', {}, h('tr', {}, ['When', 'Who', 'Action', 'Details'].map((t) => h('th', {}, t)))),
-          h('tbody', {}, auditRows.slice(0, 100).map((a) => h('tr', {}, h('td', {}, fmt(a.timestamp)), h('td', {}, a.actor_name || a.actor_type),
-            h('td', {}, a.action), h('td', { class: 'small mono' }, JSON.stringify(a.metadata).slice(0, 160))))))));
+      auditSection(auditRows));
+  }
+
+  /** Change history: the latest 10 entries, with the rest (up to 100) on request. */
+  function auditSection(auditRows) {
+    const all = auditRows.slice(0, 100);
+    const PAGE = 10;
+    const table = (rows) => h('table', { class: 'responsive' }, h('thead', {}, h('tr', {}, ['When', 'Who', 'Action', 'Details'].map((t) => h('th', {}, t)))),
+      h('tbody', {}, rows.map((a) => h('tr', {}, h('td', {}, fmt(a.timestamp)), h('td', {}, a.actor_name || a.actor_type),
+        h('td', {}, a.action), h('td', { class: 'small mono' }, JSON.stringify(a.metadata).slice(0, 160))))));
+    const holder = h('div', {}, table(all.slice(0, PAGE)));
+    const more = all.length > PAGE ? h('button', { type: 'button', class: 'small secondary', 'aria-expanded': 'false', onclick: () => {
+      const open = more.getAttribute('aria-expanded') !== 'true';
+      holder.replaceChildren(table(open ? all : all.slice(0, PAGE)));
+      more.setAttribute('aria-expanded', String(open));
+      more.textContent = open ? 'Show fewer' : `Show all ${all.length}`;
+    } }, `Show all ${all.length}`) : null;
+    return h('section', { class: 'card stack' }, h('h2', {}, 'Administrative change history'),
+      all.length ? holder : h('p', { class: 'muted' }, 'No changes recorded yet.'), more);
   }
 
   function dsrAction(p, kind) {
     const note = h('textarea', { 'aria-label': 'Verification note', maxlength: '500' });
     const name = h('input', { type: 'text', value: p.name, 'aria-label': 'Corrected name' });
-    const phone = h('input', { type: 'tel', 'aria-label': 'Corrected phone', placeholder: 'New phone (optional)' });
+    const phone = phoneMask(h('input', { type: 'tel', 'aria-label': 'Corrected phone', placeholder: 'New phone (optional)' }));
     const err = h('p', { class: 'error-text hidden' });
     const titles = { export: 'Export patient data', correct: 'Correct identity data', purge: 'Purge patient data' };
     dialog(titles[kind], h('div', { class: 'stack' },

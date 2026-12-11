@@ -246,3 +246,14 @@ test('summary: emergency summaries are not rejected by backend safety wording (r
   assert.equal(out.isFallback, false, JSON.stringify(out.interactions.map((i) => i.errors)));
   assert.equal(out.summary.safety_screening, SAFETY_TRIGGERED);
 });
+
+test('validate: multi_select rules', async () => {
+  const { semanticErrors } = await import('../src/ai/validate.js');
+  const base = { text: 'Which of these other symptoms have you had?', type: 'multiple_choice', allow_other_text: false,
+    other_text_required: false, category: 'associated_symptoms' };
+  assert.deepEqual(semanticErrors({ ...base, options: ['Fever', 'Cough', 'None of these'], multi_select: true }, []), []);
+  assert.ok(semanticErrors({ ...base, options: ['None of these', 'Not sure', 'Fever'], multi_select: true }, [])
+    .some((e) => /multi_select needs/.test(e)));
+  assert.ok(semanticErrors({ ...base, type: 'free_text', options: [], multi_select: true }, [])
+    .some((e) => /only for multiple choice/.test(e)));
+});

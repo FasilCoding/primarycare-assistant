@@ -25,6 +25,7 @@ router.get('/sessions', async (req, res) => {
   const reviewer = typeof req.query.reviewer === 'string' ? req.query.reviewer.trim().slice(0, 100) : '';
   const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : null;
   const to = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '') ? req.query.to : null;
+  const today = req.query.today === '1' || req.query.today === 'true';
   const rows = await tenant(req.staff.practiceId, async (q) => {
     const r = await q(`
       select s.id, s.status, s.questions_answered, s.created_at, s.completed_at, s.completion_reason, s.termination_reason,
@@ -36,15 +37,18 @@ router.get('/sessions', async (req, res) => {
       from clinical.intake_sessions s
       join identity.session_identity_links l on l.session_id = s.id
       join identity.patients p on p.id = l.patient_id
+      join core.practices pr on pr.id = s.practice_id
       left join lateral (select * from clinical.clinical_summaries c where c.session_id = s.id order by version desc limit 1) cs on true
       where ($1 = '' or s.status = $1 or ($1 = 'active' and s.status in ('link_sent','started','in_progress')))
         and ($2 = '' or p.name ilike '%' || $2 || '%')
         and ($3 = '' or cs.review_status = $3)
         and ($4 = '' or cs.reviewed_by_name ilike '%' || $4 || '%')
-        and ($5::date is null or s.created_at >= $5::date)
-        and ($6::date is null or s.created_at < $6::date + 1)
+        -- Dates are calendar days in the practice's own timezone.
+        and ($5::date is null or (s.created_at at time zone pr.timezone)::date >= $5::date)
+        and ($6::date is null or (s.created_at at time zone pr.timezone)::date <= $6::date)
+        and (not $7::boolean or (s.created_at at time zone pr.timezone)::date = (now() at time zone pr.timezone)::date)
       order by (select count(*) from clinical.safety_alerts a where a.session_id = s.id and a.status = 'active') desc, s.created_at desc
-      limit 200`, [status, search, review, reviewer, from, to]);
+      limit 200`, [status, search, review, reviewer, from, to, today]);
     await audit(q, { ...actorFrom(req), action: 'clinical.list_read', resourceType: 'intake_session',
       metadata: { count: r.length, filters: { status, review, has_search: !!search } } });
     return r;
@@ -67,7 +71,7 @@ async function loadDetail(q, sessionId) {
   const summaries = await q(`select id, version, summary_json, is_partial, is_fallback, review_status, reviewed_by_name, reviewed_at,
                                     generated_at, ai_model, prompt_version from clinical.clinical_summaries
                              where session_id = $1 order by version desc`, [sessionId]);
-  const questions = await q(`select id, question_number, text, type, options, category, source, created_at
+  const questions = await q(`select id, question_number, text, type, options, category, source, created_at, multi_select
                              from clinical.intake_questions where session_id = $1 order by question_number`, [sessionId]);
   const responses = await q(`select id, question_id, response_value, additional_text, declined, revision, is_current, submitted_at
                              from clinical.intake_responses where session_id = $1 order by submitted_at`, [sessionId]);
@@ -96,6 +100,7 @@ function shapeDetail(d) {
       reviewedAt: x.reviewed_at, generatedAt: x.generated_at, partial: x.is_partial, fallback: x.is_fallback })),
     questionHistory: d.questions.map((qq) => ({
       number: qq.question_number, text: qq.text, type: qq.type, options: qq.options, category: qq.category, source: qq.source,
+      multiSelect: qq.multi_select === true,
       answers: d.responses.filter((r) => r.question_id === qq.id).map((r) => ({ id: r.id, value: r.response_value,
         additionalText: r.additional_text, declined: r.declined, revision: r.revision, current: r.is_current, submittedAt: r.submitted_at })),
     })),

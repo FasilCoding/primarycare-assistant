@@ -3,7 +3,7 @@
 // Used when the AI is unavailable, returns invalid output after two retries,
 // or when a prompt-injection attempt is detected.
 
-export const FALLBACK_VERSION = 'fallback-bank-2026-11-27.1-draft';
+export const FALLBACK_VERSION = 'fallback-bank-2026-12-11.1-draft';
 
 export const FALLBACK_QUESTIONS = [
   { category: 'onset', text: 'When did this problem start?', type: 'multiple_choice',
@@ -17,15 +17,15 @@ export const FALLBACK_QUESTIONS = [
     allow_other_text: true, other_text_required: false },
   { category: 'location', text: 'Where on your body do you notice this problem the most?', type: 'free_text',
     options: [], allow_other_text: false, other_text_required: false },
-  { category: 'associated_symptoms', text: 'Have you noticed any other symptoms along with this?', type: 'multiple_choice',
+  { category: 'associated_symptoms', text: 'Which of these other symptoms have you noticed along with this?', type: 'multiple_choice',
     options: ['Fever or chills', 'Nausea or vomiting', 'Tiredness', 'Dizziness', 'No other symptoms', 'Other', 'Not sure'],
-    allow_other_text: true, other_text_required: true },
+    multi_select: true, allow_other_text: true, other_text_required: true },
   { category: 'frequency', text: 'How often does this happen?', type: 'multiple_choice',
     options: ['All the time', 'Several times a day', 'About once a day', 'A few times a week', 'Less often', 'Not sure'],
     allow_other_text: true, other_text_required: false },
   { category: 'prior_actions', text: 'What have you tried so far to help with this?', type: 'multiple_choice',
     options: ['Nothing yet', 'Over-the-counter medicine', 'Rest', 'Ice or heat', 'Saw another provider', 'Other'],
-    allow_other_text: true, other_text_required: true },
+    multi_select: true, allow_other_text: true, other_text_required: true },
   { category: 'prior_episodes', text: 'Have you had this same problem before?', type: 'multiple_choice',
     options: ['No, this is the first time', 'Yes, once before', 'Yes, many times', 'Not sure'],
     allow_other_text: true, other_text_required: false },

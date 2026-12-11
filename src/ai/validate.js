@@ -7,6 +7,9 @@
 // configured under a BAA in the MVP; `similarity()` is the single seam where a
 // HIPAA-eligible embedding model can be plugged in.
 
+/** Options that cannot be combined with others in a multi-select question. */
+export const EXCLUSIVE_OPTION = /^(?:none\b|no other\b|no,|nothing\b|not sure\b|i(?:'|’)?m not sure\b|unsure\b|prefer not\b)/i;
+
 const BANNED = [
   // Diagnosis / treatment / advice
   { kind: 'diagnosis', re: /\b(?:diagnos\w*|you (?:may|might|probably|likely|could) have|sounds like (?:you have|a|an)|could be (?:a sign of|caused by)|consistent with|rule out)\b/i },
@@ -118,8 +121,12 @@ export function semanticErrors(q, prior = []) {
       if (b && !/^(?:other|not sure|prefer not to answer)$/i.test(o)) { errs.push(`banned content in option: ${b}`); break; }
     }
     if (lower.includes('prefer not to answer')) errs.push('"Prefer not to answer" is provided by the application, not as an option');
+    if (q.multi_select && opts.filter((o) => !EXCLUSIVE_OPTION.test(o)).length < 2) {
+      errs.push('multi_select needs at least 2 options that can be combined');
+    }
   } else if (q.type === 'free_text') {
     if ((q.options || []).length) errs.push('free text questions must not have options');
+    if (q.multi_select) errs.push('multi_select is only for multiple choice questions');
   } else {
     errs.push('invalid question type');
   }

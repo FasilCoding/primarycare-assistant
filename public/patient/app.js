@@ -3,6 +3,8 @@
 // All content is rendered with textContent (never innerHTML) to escape output (§8.7).
 (() => {
   'use strict';
+  // Options that stand alone in "choose all that apply" (mirrors EXCLUSIVE_OPTION in src/ai/validate.js).
+  const EXCLUSIVE = /^(?:none\b|no other\b|no,|nothing\b|not sure\b|i(?:'|’)?m not sure\b|unsure\b|prefer not\b)/i;
   const app = document.getElementById('app');
   const brandEl = document.getElementById('brand');
   const logoEl = document.getElementById('logo');
@@ -173,6 +175,11 @@
   function questionScreen(state, q, existing) {
     const isRevision = !!existing;
     let selected = existing && !existing.declined ? existing.value : null;
+    // "Choose all that apply" questions keep a set of selections.
+    const multi = !!q.multiSelect && !q.isInitial && q.type !== 'free_text';
+    const picked = new Set(multi && existing && !existing.declined
+      ? (Array.isArray(existing.values) ? existing.values : q.options.filter((o) => String(existing.value || '').split('; ').includes(o)))
+      : []);
     const progress = isRevision ? `Changing your answer to question ${q.number}` : `Question ${q.number} of up to ${state.maxQuestions}`;
     const err = h('p', { class: 'error-text hidden', role: 'alert' });
     const showErr = (t) => { err.textContent = t; err.classList.remove('hidden'); };
@@ -189,6 +196,40 @@
       input.addEventListener('input', upd); upd();
       body.push(h('label', { for: 'answer', class: 'sr-only' }, q.text), input, counter,
         h('p', { class: 'hint', id: 'ans-hint' }, q.isInitial ? 'Describe it in your own words. Please do not include your name or phone number.' : 'Type your answer.'));
+    } else if (multi) {
+      const hintId = 'multi-hint';
+      const group = h('div', { class: 'options', role: 'group', 'aria-label': q.text, 'aria-describedby': hintId });
+      const boxes = [];
+      const sync = () => {
+        boxes.forEach(({ box, lab, opt }) => { box.checked = picked.has(opt); lab.classList.toggle('selected', picked.has(opt)); });
+        const otherOn = [...picked].some((o) => /^other$/i.test(o));
+        if (other) other.wrap.classList.toggle('hidden', !(q.allowOtherText || otherOn));
+        if (other) other.label.textContent = otherOn && q.otherTextRequired ? 'Please describe "Other" (required)' : 'Add details (optional)';
+      };
+      q.options.forEach((opt, i) => {
+        const id = `opt-${i}`;
+        const box = h('input', { type: 'checkbox', name: 'opt', id, value: opt });
+        const lab = h('label', { class: 'option', for: id }, box, h('span', {}, opt));
+        box.addEventListener('change', () => {
+          if (box.checked) {
+            // "None of these" / "Not sure" stand alone; choosing a symptom clears them.
+            if (EXCLUSIVE.test(opt)) picked.clear();
+            else [...picked].filter((o) => EXCLUSIVE.test(o)).forEach((o) => picked.delete(o));
+            picked.add(opt);
+          } else picked.delete(opt);
+          sync();
+        });
+        boxes.push({ box, lab, opt });
+        group.appendChild(lab);
+      });
+      body.push(h('p', { class: 'hint', id: hintId }, 'Choose all that apply.'), group);
+      const ta = h('textarea', { id: 'details', maxlength: '500' });
+      if (existing?.additionalText) ta.value = existing.additionalText;
+      const label = h('label', { for: 'details' }, 'Add details (optional)');
+      const wrap = h('div', { class: 'field hidden' }, label, ta, h('p', { class: 'hint' }, 'Up to 500 characters.'));
+      other = { ta, wrap, label };
+      body.push(wrap);
+      sync();
     } else {
       const group = h('div', { class: 'options', role: 'radiogroup', 'aria-label': q.text });
       q.options.forEach((opt, i) => {
@@ -222,6 +263,11 @@
         if (q.isInitial && v.length < 2) return showErr('Please tell us a little more (at least 2 characters).');
         if (!v) return showErr('Please type an answer, or choose "Prefer not to answer".');
         payload = { value: v };
+      } else if (multi) {
+        if (!picked.size) return showErr('Please choose at least one answer, or "Prefer not to answer".');
+        const details = other?.ta.value.trim() || '';
+        if ([...picked].some((o) => /^other$/i.test(o)) && q.otherTextRequired && !details) return showErr('Please describe your answer for "Other".');
+        payload = { values: q.options.filter((o) => picked.has(o)), additionalText: details || undefined };
       } else {
         if (!selected) return showErr('Please choose an answer, or "Prefer not to answer".');
         const details = other?.ta.value.trim() || '';

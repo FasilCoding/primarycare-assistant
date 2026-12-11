@@ -3,7 +3,10 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 
-if (fs.existsSync('.env') && typeof process.loadEnvFile === 'function') {
+// Tests and the offline eval ignore .env so they never make real (billed) AI or SMS
+// calls by accident; `npm run eval -- --live` opts back in with LOAD_DOTENV=true.
+if (fs.existsSync('.env') && typeof process.loadEnvFile === 'function'
+  && (process.env.NODE_ENV !== 'test' || process.env.LOAD_DOTENV === 'true')) {
   process.loadEnvFile('.env');
 }
 
@@ -73,8 +76,8 @@ export const config = {
       baseUrl: env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta' },
     effort: env.AI_EFFORT || 'low',
     timeoutMs: int('AI_TIMEOUT_MS', 20000),
-    promptVersion: '2026-12-09.1',
-    summaryPromptVersion: '2026-12-09.1-summary',
+    promptVersion: '2026-12-11.1',
+    summaryPromptVersion: '2026-12-11.1-summary',
   },
 
   // SMS provider (§6.5). "console" logs to the dev outbox; "twilio" uses the REST API.

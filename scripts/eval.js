@@ -6,6 +6,7 @@
 //   npm run eval            -> deterministic checks + mock provider
 //   AI_PROVIDER=anthropic npm run eval -- --live   -> also exercises Claude (billed)
 process.env.NODE_ENV = process.env.NODE_ENV || 'test';
+if (process.argv.includes('--live')) process.env.LOAD_DOTENV = 'true'; // use the AI settings in .env
 const { evaluate } = await import('../src/safety/engine.js');
 const { detectInjection, isDuplicate, semanticErrors } = await import('../src/ai/validate.js');
 const { decideNext } = await import('../src/ai/engine.js');
