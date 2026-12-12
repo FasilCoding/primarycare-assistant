@@ -1,0 +1,91 @@
+# Deploys the app to the Google Compute Engine VM. Runs ONLY when someone clicks
+# Actions → Deploy → Run workflow. Pushes never deploy.
+#
+# Repository settings → Secrets and variables → Actions:
+#   Secrets:   VM_SSH_KEY       private key for the VM's "deploy" user (its public key went to setup-vm.sh)
+#              VM_KNOWN_HOSTS   output of: ssh-keyscan -t ed25519 <VM external IP>
+#   Variables: VM_HOST          the VM's external IP (or icare.blmtech.com once DNS points at it)
+#              APP_URL          https://icare.blmtech.com
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      skip_tests:
+        description: Skip the tests (emergency fixes only)
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: ${{ !inputs.skip_tests }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: node scripts/eval.js
+
+  deploy:
+    needs: test
+    # Run after passing tests, or straight away when tests were skipped. Main branch only.
+    if: ${{ always() && github.ref == 'refs/heads/main' && (needs.test.result == 'success' || (inputs.skip_tests && needs.test.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package release
+        run: |
+          RELEASE_ID="$(date -u +%Y%m%d%H%M%S)-${GITHUB_SHA::7}"
+          echo "RELEASE_ID=$RELEASE_ID" >> "$GITHUB_ENV"
+          git archive --format=tar.gz -o release.tar.gz HEAD
+
+      - name: Set up SSH
+        env:
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Upload and deploy
+        env:
+          VM_HOST: ${{ vars.VM_HOST }}
+        run: |
+          SSH="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes"
+          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            release.tar.gz deploy/remote-deploy.sh "deploy@${VM_HOST}:/tmp/"
+          $SSH "deploy@${VM_HOST}" "bash /tmp/remote-deploy.sh '${RELEASE_ID}' /tmp/release.tar.gz"
+
+      - name: Check the public site
+        if: ${{ vars.APP_URL != '' }}
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fsS "${{ vars.APP_URL }}/healthz"; then echo; echo "Live: ${{ vars.APP_URL }}"; exit 0; fi
+            sleep 6
+          done
+          echo "The app is running on the VM but ${{ vars.APP_URL }} is not reachable yet (DNS, firewall or certificate)." >&2
+          exit 1
+
+      - name: Remove SSH key
+        if: ${{ always() }}
+        run: rm -f ~/.ssh/deploy_key

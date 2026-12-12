@@ -1,7 +1,7 @@
 // Platform administration UI (§15.8). Separate login; no PHI by default.
 (() => {
   'use strict';
-  const { h, makeApi, toast, fmt, svgNode, dialog, confirmDialog } = window.UI;
+  const { h, makeApi, toast, fmt, svgNode, dialog, confirmDialog, fullNameProblem } = window.UI;
   const root = document.getElementById('root');
   let csrf = null;
   let me = null;
@@ -30,7 +30,7 @@
     const name = h('input', { type: 'text', id: 'bn' });
     const email = h('input', { type: 'email', id: 'be' });
     const pw = h('input', { type: 'password', id: 'bp', autocomplete: 'new-password' });
-    form('Create the first platform administrator', [['Bootstrap token (printed in the server log)', token], ['Name', name], ['Email', email],
+    form('Create the first platform administrator', [['Bootstrap token (printed in the server log)', token], ['Full name (first and last)', name], ['Email', email],
       ['Password', pw, 'At least 12 characters with letters and numbers.']], 'Create', async () => {
       await api('/bootstrap', { method: 'POST', body: { token: token.value.trim(), name: name.value, email: email.value, password: pw.value } });
       login('Administrator created. Sign in to set up two-factor authentication.');
@@ -155,7 +155,7 @@
     const [practices, usage, health, grants, bill] = await Promise.all([api('/practices'), api('/usage'), api('/health'), api('/break-glass'), api('/billing')]);
     const pName = h('input', { type: 'text', id: 'np-name' });
     const pTz = h('input', { type: 'text', id: 'np-tz', value: 'America/New_York' });
-    const pAdmin = h('input', { type: 'email', id: 'np-admin' });
+    const pAdmin = h('input', { type: 'email', id: 'np-admin', placeholder: 'name@practice.com', autocomplete: 'off' });
     const created = h('div');
     const bgPractice = h('select', { 'aria-label': 'Practice' }, practices.map((p) => h('option', { value: p.id }, p.name)));
     const bgReason = h('textarea', { 'aria-label': 'Reason', maxlength: '1000' });
@@ -185,15 +185,18 @@
                   h('button', { type: 'button', class: 'small secondary', onclick: () => inviteAdmin(p) }, 'Invite admin'))));
             }))),
           h('h3', {}, 'Onboard a practice'),
-          h('form', { class: 'row', onsubmit: async (e) => {
+          h('form', { class: 'form-grid', onsubmit: async (e) => {
             e.preventDefault();
             try {
               const r = await api('/practices', { method: 'POST', body: { name: pName.value, timezone: pTz.value, adminEmail: pAdmin.value } });
-              created.replaceChildren(h('div', { class: 'notice ok' }, h('strong', {}, 'Practice created. Send this admin invitation link securely (valid 7 days):'), h('p', { class: 'mono small' }, r.adminInviteUrl)));
+              created.replaceChildren(h('div', { class: 'notice ok' }, h('strong', {}, 'Practice created. Send this admin invitation link securely (valid 7 days):'), h('p', { class: 'invite-link mono small' }, r.adminInviteUrl)));
               setTimeout(main, 100);
             } catch (ex) { toast(ex.message, 6000); }
-          } }, h('label', { for: 'np-name' }, 'Name'), pName, h('label', { for: 'np-tz' }, 'Timezone'), pTz, h('label', { for: 'np-admin' }, 'Admin email'), pAdmin,
-          h('button', { type: 'submit' }, 'Create practice')), created),
+          } }, h('div', { class: 'field' }, h('label', { for: 'np-name' }, 'Practice name'), pName),
+            h('div', { class: 'field' }, h('label', { for: 'np-tz' }, 'Timezone'), pTz, h('p', { class: 'hint' }, 'For example America/Chicago.')),
+            h('div', { class: 'field span-all' }, h('label', { for: 'np-admin' }, "Enter the practice admin's email address"), pAdmin,
+              h('p', { class: 'hint' }, 'They get a sign-up link that works once and expires in 7 days.')),
+            h('div', { class: 'span-all' }, h('button', { type: 'submit' }, 'Create practice'))), created),
         billingSection(bill),
         h('div', { class: 'grid2' },
           h('section', { class: 'card' }, h('h2', {}, 'Health'),
@@ -225,23 +228,49 @@
   }
 
   function addAdminForm() {
-    const name = h('input', { type: 'text', 'aria-label': 'Name', placeholder: 'Name' });
+    const name = h('input', { type: 'text', 'aria-label': 'Full name', placeholder: 'First and last name' });
     const email = h('input', { type: 'email', 'aria-label': 'Email', placeholder: 'Email' });
     const pw = h('input', { type: 'password', 'aria-label': 'Temporary password', placeholder: 'Temporary password', autocomplete: 'new-password' });
     return h('form', { class: 'row', onsubmit: async (e) => {
       e.preventDefault();
+      const nameErr = fullNameProblem(name.value, "the administrator's");
+      if (nameErr) { toast(nameErr, 6000); name.setAttribute('aria-invalid', 'true'); name.focus(); return; }
+      name.removeAttribute('aria-invalid');
       try { await api('/admins', { method: 'POST', body: { name: name.value, email: email.value, password: pw.value } }); toast('Administrator added. They must set up MFA at first sign-in.'); name.value = email.value = pw.value = ''; }
       catch (ex) { toast(ex.message, 6000); }
     } }, name, email, pw, h('button', { type: 'submit' }, 'Add administrator'));
   }
 
   async function inviteAdmin(p) {
-    const email = h('input', { type: 'email', 'aria-label': 'Admin email' });
-    dialog(`Invite admin to ${p.name}`, email, [
+    const email = h('input', { type: 'email', id: 'invite-email', autocomplete: 'off', placeholder: 'name@practice.com', 'aria-describedby': 'invite-email-hint invite-email-err' });
+    const err = h('p', { class: 'error-text hidden', id: 'invite-email-err', role: 'alert' });
+    const showErr = (m) => { err.textContent = m; err.classList.remove('hidden'); email.setAttribute('aria-invalid', 'true'); email.focus(); };
+    const dlg = dialog(`Invite an admin to ${p.name}`, h('div', { class: 'field' },
+      h('label', { for: 'invite-email' }, "Enter the practice admin's email address"), email,
+      h('p', { class: 'hint', id: 'invite-email-hint' }, 'They get a sign-up link that works once and expires in 7 days.'), err), [
       { label: 'Create invitation', onclick: async () => {
-        const r = await api(`/practices/${p.id}/invite-admin`, { method: 'POST', body: { email: email.value } });
-        dialog('Invitation link', h('p', { class: 'mono small' }, r.inviteUrl), [{ label: 'Done' }]);
+        const v = email.value.trim();
+        if (!v) { showErr('Enter an email address.'); return true; }
+        if (!email.checkValidity() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { showErr('Enter a valid email address, like name@practice.com.'); return true; }
+        try {
+          const r = await api(`/practices/${p.id}/invite-admin`, { method: 'POST', body: { email: v } });
+          inviteLinkDialog(v, r.inviteUrl);
+        } catch (ex) { showErr(ex.message); return true; }
       } }, { label: 'Cancel', class: 'secondary' }]);
+    dlg.classList.add('form-dialog');
+    email.focus();
+  }
+
+  function inviteLinkDialog(email, url) {
+    const status = h('p', { class: 'hint', role: 'status' });
+    dialog('Invitation created', h('div', { class: 'stack' },
+      h('p', {}, `Send this link to ${email} securely. It works once and expires in 7 days.`),
+      h('p', { class: 'invite-link mono small' }, url), status), [
+      { label: 'Copy link', onclick: async () => {
+        try { await navigator.clipboard.writeText(url); status.textContent = 'Link copied.'; }
+        catch { status.textContent = 'Copy failed. Select the link and copy it.'; }
+        return true;
+      } }, { label: 'Done', class: 'secondary' }]);
   }
 
   async function breakGlassView(g, out) {

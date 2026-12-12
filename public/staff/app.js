@@ -81,19 +81,29 @@
     let inv;
     try { inv = await api(`/auth/invitations/${encodeURIComponent(token)}`); }
     catch (ex) { root.replaceChildren(h('div', { class: 'login card' }, h('h1', {}, 'Invitation'), h('p', {}, ex.message))); return; }
-    const name = h('input', { type: 'text', id: 'name', autocomplete: 'name' });
+    const nameMsg = h('p', { class: 'error-text hidden', id: 'name-msg' });
+    const name = h('input', { type: 'text', id: 'name', autocomplete: 'name', placeholder: 'First and last name', 'aria-describedby': 'name-msg' });
     const pw = h('input', { type: 'password', id: 'pw', autocomplete: 'new-password' });
     const err = h('p', { class: 'error-text hidden', role: 'alert' });
+    const checkAcceptName = () => {
+      const m = window.UI.fullNameProblem(name.value);
+      nameMsg.textContent = m || ''; nameMsg.classList.toggle('hidden', !m);
+      if (m) name.setAttribute('aria-invalid', 'true'); else name.removeAttribute('aria-invalid');
+      return !m;
+    };
+    name.addEventListener('blur', () => { if (name.value.trim()) checkAcceptName(); });
+    name.addEventListener('input', () => { if (name.getAttribute('aria-invalid')) checkAcceptName(); });
     root.replaceChildren(h('form', { class: 'login card stack', onsubmit: async (e) => {
       e.preventDefault();
+      if (!checkAcceptName()) { name.focus(); return; }
       try {
         await api('/auth/invitations/accept', { method: 'POST', body: { token, name: name.value, password: pw.value } });
         location.hash = '';
         showLogin('Account ready. Sign in to set up two-factor authentication.');
       } catch (ex) { err.textContent = ex.message; err.classList.remove('hidden'); }
     } }, h('h1', {}, `Join ${inv.practiceName}`),
-    h('p', {}, `Email: ${inv.email}`), h('p', {}, `Roles: ${inv.roles.join(', ')}`),
-    h('div', { class: 'field' }, h('label', { for: 'name' }, 'Your full name'), name),
+    h('p', {}, `Email: ${inv.email}`), h('p', {}, `Role: ${inv.roles.map((r) => r.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())).join(', ')}`),
+    h('div', { class: 'field' }, h('label', { for: 'name' }, 'Your full name'), name, nameMsg),
     h('div', { class: 'field' }, h('label', { for: 'pw' }, 'Create a password'), pw, h('p', { class: 'hint' }, 'At least 12 characters with letters and numbers.')),
     err, h('button', { type: 'submit' }, 'Create account')));
   }

@@ -1,7 +1,7 @@
 // End-to-end API tests against the real app with in-memory PGlite. Synthetic data only.
 import {
   startServer, stopServer, createPractice, staffClient, createIntake, patientStart, answerCurrent,
-  client, sys, waitFor, idem, nextPhone, resetLimits,
+  client, sys, waitFor, idem, nextPhone, resetLimits, PASSWORD,
 } from './helpers.js';
 const { test, before, after, beforeEach } = await import('node:test');
 const assert = (await import('node:assert/strict')).default;
@@ -456,4 +456,35 @@ test('clinicians always get a narrative, also for summaries saved before narrati
   assert.match(d.summary.content.narrative, /^Patient reports headache on the right side/);
   const text = (await nurseA.get(`/api/clinical/sessions/${s.sessionId}/export?format=text`)).text;
   assert.match(text, /Summary: Patient reports headache on the right side/);
+});
+
+test('staff invitation: full name required; link works once and leads to sign-in with MFA', async () => {
+  const email = `invited.${Date.now()}@test.example`;
+  const inv = await adminA.post('/api/admin/invitations', { email, roles: ['nurse'] });
+  assert.equal(inv.status, 201);
+  const token = inv.body.inviteUrl.split('/accept/')[1];
+  const c = client();
+  const look = await c.get(`/api/auth/invitations/${token}`);
+  assert.equal(look.status, 200);
+  assert.deepEqual(look.body.roles, ['nurse']);
+  for (const bad of ['Taylor', 'T. Smith', 'Taylor S', '']) {
+    const r = await c.post('/api/auth/invitations/accept', { token, name: bad, password: PASSWORD });
+    assert.equal(r.status, 400, bad);
+    assert.equal(r.body.error, 'invalid_name', bad);
+  }
+  assert.equal((await c.post('/api/auth/invitations/accept', { token, name: '  Taylor   Synthetic ', password: PASSWORD })).status, 200);
+  assert.equal((await c.post('/api/auth/invitations/accept', { token, name: 'Taylor Synthetic', password: PASSWORD })).status, 404);
+  const login = await c.post('/api/auth/login', { email, password: PASSWORD });
+  assert.equal(login.status, 200);
+  assert.equal(login.body.mfaRequired, true);
+  const row = await sys((q) => q.one(`select name from core.staff_users where email = $1`, [email]));
+  assert.equal(row.name, 'Taylor Synthetic');
+});
+
+test('names: the same full-name rule words its message for staff and administrators', async () => {
+  const { fullNameProblem, patientNameProblem } = await import('../src/lib/names.js');
+  assert.equal(fullNameProblem('Taylor'), 'Enter your first and last name.');
+  assert.equal(fullNameProblem('', "the administrator's"), "Enter the administrator's full name.");
+  assert.equal(patientNameProblem('Taylor'), "Enter the patient's first and last name.");
+  assert.equal(fullNameProblem('Taylor Synthetic'), null);
 });

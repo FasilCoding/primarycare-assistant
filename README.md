@@ -48,6 +48,10 @@ Without `npm run seed:demo`, the server prints a one-time **bootstrap token**. U
 | `npm run seed:demo` | Synthetic demo data. Refuses to run in production. |
 | `npm run totp -- <email or base32 secret>` | Print a current MFA code (development helper) |
 
+## Deployment
+
+Click-to-deploy to a Google Compute Engine e2-micro (Debian) with GitHub Actions: see [deploy/README.md](deploy/README.md). Pushes never deploy.
+
 ## Configuration
 
 Everything is optional in development. See [.env.example](.env.example).

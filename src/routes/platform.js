@@ -7,6 +7,7 @@ import { sys, tenant } from '../db/index.js';
 import { config } from '../config.js';
 import { audit, actorFrom, verifyAuditChain } from '../lib/audit.js';
 import { limiter } from '../lib/rateLimit.js';
+import { cleanName, fullNameProblem } from '../lib/names.js';
 import { badRequest, notFound, conflict, forbidden, unauthorized, uuidParam, str, clientIp } from '../lib/http.js';
 import { hmac, randomToken, hashPassword, passwordPolicyError, newTotpSecret, encrypt, decrypt, otpauthUrl, safeEqual } from '../lib/crypto.js';
 import * as billing from '../services/billing.js';
@@ -33,7 +34,9 @@ router.get('/bootstrap-status', async (_req, res) => {
 router.post('/bootstrap', limiter('bootstrap', 10, 15 * 60_000), async (req, res) => {
   const b = req.body || {};
   if (!bootstrapToken || !safeEqual(String(b.token || ''), bootstrapToken)) throw forbidden('Invalid bootstrap token.');
-  const name = str(b.name, { min: 1, max: 100, field: 'Name' });
+  const nameErr = fullNameProblem(b.name);
+  if (nameErr) throw badRequest('invalid_name', nameErr);
+  const name = cleanName(b.name);
   const email = str(b.email, { min: 3, max: 200, field: 'Email' }).toLowerCase();
   const pwErr = passwordPolicyError(b.password);
   if (pwErr) throw badRequest('weak_password', pwErr);
@@ -96,7 +99,9 @@ router.get('/me', (req, res) => res.json({ admin: { id: req.platformAdmin.id, na
   csrf: req.platformAdmin.csrf }));
 
 router.post('/admins', async (req, res) => {
-  const name = str(req.body?.name, { min: 1, max: 100, field: 'Name' });
+  const nameErr = fullNameProblem(req.body?.name, "the administrator's");
+  if (nameErr) throw badRequest('invalid_name', nameErr);
+  const name = cleanName(req.body.name);
   const email = str(req.body?.email, { min: 3, max: 200, field: 'Email' }).toLowerCase();
   const pwErr = passwordPolicyError(req.body?.password);
   if (pwErr) throw badRequest('weak_password', pwErr);

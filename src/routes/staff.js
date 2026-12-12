@@ -6,6 +6,7 @@ import { sys, tenant } from '../db/index.js';
 import { config } from '../config.js';
 import { audit, actorFrom } from '../lib/audit.js';
 import { limiter } from '../lib/rateLimit.js';
+import { cleanName, fullNameProblem } from '../lib/names.js';
 import { badRequest, unauthorized, notFound, clientIp, uuidParam, str, HttpError, conflict } from '../lib/http.js';
 import { hmac, hashPassword, passwordPolicyError, newTotpSecret, encrypt, decrypt, otpauthUrl } from '../lib/crypto.js';
 import { maskPhone } from '../lib/phone.js';
@@ -94,7 +95,9 @@ authRouter.get('/invitations/:token', async (req, res) => {
 
 authRouter.post('/invitations/accept', limiter('invite-accept', 20, 15 * 60_000), async (req, res) => {
   const token = String(req.body?.token || '');
-  const name = str(req.body?.name, { min: 1, max: 100, field: 'Name' });
+  const nameErr = fullNameProblem(req.body?.name);
+  if (nameErr) throw badRequest('invalid_name', nameErr);
+  const name = cleanName(req.body.name);
   const password = String(req.body?.password || '');
   const pwErr = passwordPolicyError(password);
   if (pwErr) throw badRequest('weak_password', pwErr);
