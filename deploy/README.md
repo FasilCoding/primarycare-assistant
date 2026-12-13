@@ -4,7 +4,7 @@ Deploys happen only when you click **Actions → Deploy → Run workflow** in Gi
 Pushing code never deploys. Each run tests the code, uploads it to the VM, restarts the app, checks that it
 is healthy, and rolls back to the previous release if it isn't.
 
-The app runs at **https://icare.blmtech.com** behind Caddy, which gets the HTTPS certificate automatically.
+The app runs at **https://34-56-20-187.sslip.io** behind Caddy, which gets the HTTPS certificate automatically.
 
 ## One-time setup
 
@@ -15,7 +15,7 @@ In Google Cloud Console → Compute Engine → Create instance:
 - Reserve a static external IP (VPC network → IP addresses) so the address doesn't change.
 
 ### 2. Point the domain at the VM
-At your DNS provider for blmtech.com, add an **A record**: `icare` → the VM's external IP.
+No domain yet: use the free name `<ip-with-dashes>.sslip.io` (for 34.56.20.187 that is `34-56-20-187.sslip.io`), which always points at that IP. With your own domain later, add an **A record** for it pointing at the VM IP, change `BASE_URL` in `/etc/intake/intake.env` and the name in `/etc/caddy/Caddyfile`, then restart both services.
 
 ### 3. Make a deploy key (on your computer)
 ```powershell
@@ -31,7 +31,7 @@ gcloud compute ssh icare-vm --zone us-central1-a
 ```
 Then, on the VM, paste the contents of `icare_deploy.pub` in place of the key:
 ```bash
-sudo bash setup-vm.sh icare.blmtech.com "ssh-ed25519 AAAA... github-deploy"
+sudo bash setup-vm.sh 34-56-20-187.sslip.io "ssh-ed25519 AAAA... github-deploy"
 ```
 It adds swap, installs Node.js 22 and Caddy, creates the `intake` (runs the app) and `deploy` (used by GitHub)
 users, writes `/etc/intake/intake.env` with generated secrets, and sets up the service and HTTPS site.
@@ -54,7 +54,7 @@ Repository → Settings → Secrets and variables → Actions:
 | Secret | `VM_SSH_KEY` | the whole contents of the private `icare_deploy` file |
 | Secret | `VM_KNOWN_HOSTS` | the output of `ssh-keyscan -t ed25519 <VM external IP>` |
 | Variable | `VM_HOST` | the VM's external IP |
-| Variable | `APP_URL` | `https://icare.blmtech.com` |
+| Variable | `APP_URL` | `https://34-56-20-187.sslip.io` |
 
 Optional: Settings → Environments → **production** → add yourself as a required reviewer, so every deploy waits
 for an extra approval click.

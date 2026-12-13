@@ -4,8 +4,8 @@
 # Repository settings → Secrets and variables → Actions:
 #   Secrets:   VM_SSH_KEY       private key for the VM's "deploy" user (its public key went to setup-vm.sh)
 #              VM_KNOWN_HOSTS   output of: ssh-keyscan -t ed25519 <VM external IP>
-#   Variables: VM_HOST          the VM's external IP (or icare.blmtech.com once DNS points at it)
-#              APP_URL          https://icare.blmtech.com
+#   Variables: VM_HOST          the VM's external IP (or 34-56-20-187.sslip.io)
+#              APP_URL          https://34-56-20-187.sslip.io
 name: Deploy
 
 on:
