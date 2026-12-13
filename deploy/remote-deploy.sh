@@ -22,7 +22,12 @@ echo "==> Installing production dependencies"
 cd "$TARGET"
 npm ci --omit=dev --no-audit --no-fund
 
-PREVIOUS="$(readlink -f "$APP_ROOT/current" 2>/dev/null || true)"
+# The live release before this deploy (empty on the first deploy or if the link is broken).
+PREVIOUS=""
+if [[ -L "$APP_ROOT/current" ]]; then
+  PREVIOUS="$(readlink -e "$APP_ROOT/current" 2>/dev/null || true)"
+  [[ "$PREVIOUS" == "$RELEASES"/* ]] || PREVIOUS=""
+fi
 
 switch_to() {
   ln -sfn "$1" "$APP_ROOT/current.tmp"

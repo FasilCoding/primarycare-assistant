@@ -92,6 +92,7 @@ FIELD_ENCRYPTION_KEY=$(openssl rand -base64 32)
 
 # AI provider. Free tiers are for synthetic data only; real patients need a paid plan with a BAA.
 # AI_PROVIDER=gemini
+# AI_MODEL=gemini-3.5-flash-lite
 # GEMINI_API_KEY=
 
 # SMS. Without Twilio, production sends no texts (the dev outbox is off in production).
